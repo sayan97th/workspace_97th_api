@@ -3,9 +3,9 @@
 namespace App\Support;
 
 /**
- * The colors the frontend's pickers offer (the original Status palette), mirrored
- * from `src/lib/color-palette.ts`; keep both in sync. Tonk's alternative palette,
- * and the maps between the two, live in {@see TonkPalette}.
+ * The original Status palette the pickers offered before Tonk's (and again for a
+ * while after a rollback on 2026-11-25). No longer offered: kept so
+ * {@see TonkPalette} can map colors saved from it, both ways.
  */
 final class ColorPalette
 {

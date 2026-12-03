@@ -11,7 +11,8 @@ use App\Support\TonkPalette;
  * colors already in Tonk's palette are left alone, so running it twice is safe.
  * {@see RemapPaletteColorsCommand} rolls it back.
  */
-// php artisan board:apply-tonk-colors --board=4767811559 --only=options --dry-run
+// php artisan board:apply-tonk-colors --board=4767811559 --dry-run
+// php artisan board:apply-tonk-colors --all --dry-run
 class ApplyTonkColorsCommand extends RemapBoardColorsCommand
 {
     protected $signature = 'board:apply-tonk-colors'.self::SHARED_OPTIONS;

@@ -39,7 +39,7 @@ beforeEach(function () {
 });
 
 test('known colors move onto Tonk\'s palette, custom and Tonk colors stay', function () {
-    $this->artisan('board:apply-tonk-colors')->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true])->assertSuccessful();
 
     expect(collect($this->status->fresh()->config['options'])->pluck('color')->all())
         ->toBe([TonkPalette::GREEN, TonkPalette::MOSS, '#123456', TonkPalette::TEAL])
@@ -50,18 +50,18 @@ test('known colors move onto Tonk\'s palette, custom and Tonk colors stay', func
 });
 
 test('running it twice changes nothing the second time', function () {
-    $this->artisan('board:apply-tonk-colors')->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true])->assertSuccessful();
     $config = $this->status->fresh()->config;
 
-    $this->artisan('board:apply-tonk-colors', ['--dry-run' => true])
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--dry-run' => true])
         ->expectsTable(['Record', 'Would change'], [['options', 0], ['buttons', 0], ['tags', 0], ['groups', 0], ['folders', 0]])
         ->assertSuccessful();
     expect($this->status->fresh()->config)->toBe($config);
 });
 
 test('the rollback command restores what apply changed', function () {
-    $this->artisan('board:apply-tonk-colors')->assertSuccessful();
-    $this->artisan('board:remap-palette-colors')->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true])->assertSuccessful();
+    $this->artisan('board:remap-palette-colors', ['--all' => true])->assertSuccessful();
 
     expect(collect($this->status->fresh()->config['options'])->pluck('color')->all())
         ->toBe([ColorPalette::GREEN, ColorPalette::FOREST, '#123456', ColorPalette::OCEAN])
@@ -69,7 +69,7 @@ test('the rollback command restores what apply changed', function () {
 });
 
 test('a dry run writes nothing', function () {
-    $this->artisan('board:apply-tonk-colors', ['--dry-run' => true])
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--dry-run' => true])
         ->expectsOutputToContain('Dry run, nothing was written.')
         ->assertSuccessful();
 
@@ -78,7 +78,7 @@ test('a dry run writes nothing', function () {
 });
 
 test('--only limits the run to the given record types', function () {
-    $this->artisan('board:apply-tonk-colors', ['--only' => ['tags', 'groups']])->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--only' => ['tags', 'groups']])->assertSuccessful();
 
     expect($this->tag->fresh()->color)->toBe(TonkPalette::RED)
         ->and($this->group->fresh()->accent_color)->toBe(TonkPalette::BLUE)
@@ -88,7 +88,7 @@ test('--only limits the run to the given record types', function () {
 });
 
 test('an unknown --only type is refused', function () {
-    $this->artisan('board:apply-tonk-colors', ['--only' => ['colums']])
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--only' => ['colums']])
         ->expectsOutputToContain('Unknown record type: colums')
         ->assertFailed();
 });
@@ -98,4 +98,26 @@ test('--board limits the run to the given boards and skips folders', function ()
 
     expect($this->status->fresh()->config['options'][0]['color'])->toBe(TonkPalette::GREEN)
         ->and($this->folder->fresh()->color)->toBe('#00c875');
+});
+
+test('an unknown --board id is refused and nothing changes', function () {
+    $this->artisan('board:apply-tonk-colors', ['--board' => [$this->board->id, 9999999999]])
+        ->expectsOutputToContain('Unknown board id: 9999999999')
+        ->assertExitCode(2);
+
+    expect($this->group->fresh()->accent_color)->toBe('#579bfc');
+});
+
+test('a run needs --board or --all', function () {
+    $this->artisan('board:apply-tonk-colors')
+        ->expectsOutputToContain('Choose the boards')
+        ->assertExitCode(2);
+
+    expect($this->group->fresh()->accent_color)->toBe('#579bfc');
+});
+
+test('--board and --all together are refused', function () {
+    $this->artisan('board:apply-tonk-colors', ['--board' => [$this->board->id], '--all' => true])
+        ->expectsOutputToContain('Use either --board or --all, not both.')
+        ->assertExitCode(2);
 });

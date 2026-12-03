@@ -50,3 +50,11 @@ test('applying Tonk and rolling back returns the original colors, except Sky and
         ->and($round_trip('#1f5b9e'))->toBe('#1f5b9e')
         ->and($round_trip('#b02f43'))->toBe('#b02f43');
 });
+
+test('the auto color cycle holds every Tonk color once and wraps around', function () {
+    expect(TonkPalette::CYCLE)->toHaveCount(18)
+        ->and(array_diff(TonkPalette::COLORS, TonkPalette::CYCLE))->toBe([])
+        ->and(TonkPalette::cycle(0))->toBe(TonkPalette::GREEN)
+        ->and(TonkPalette::cycle(18))->toBe(TonkPalette::GREEN)
+        ->and(TonkPalette::cycle(-1))->toBe(TonkPalette::CHARCOAL);
+});

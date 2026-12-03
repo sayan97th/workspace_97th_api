@@ -9,6 +9,7 @@ use App\Services\Board\BoardItemImportService;
 use App\Services\Board\ImportedCellValueCaster;
 use App\Services\Board\MondayBoardImportService;
 use App\Support\CountryCatalog;
+use App\Support\TonkPalette;
 use DateTimeZone;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -34,47 +35,44 @@ use Throwable;
  */
 trait InfersBoardColumnTypes
 {
-    /** @var array<int, string> */
-    private const OPTION_COLOR_PALETTE = [
-        '#00c875', '#579bfc', '#a25ddc', '#fdab3d', '#e2445c',
-        '#66ccff', '#ff642e', '#7f5347', '#bb3354', '#0086c0', '#9d99b9',
-    ];
+    /** Option colors an imported column cycles through when a label has no usual color, Tonk's palette. */
+    private const OPTION_COLOR_PALETTE = TonkPalette::CYCLE;
 
-    /** Familiar monday.com status/priority labels (matched case-insensitively) get their usual color instead of a palette-cycled one. */
+    /** Familiar monday.com status/priority labels (matched case-insensitively) get their usual color, in Tonk's palette, instead of a palette-cycled one. */
     private const KNOWN_OPTION_COLORS = [
-        'done' => '#00c875',
-        'working on it' => '#fdab3d',
-        'stuck' => '#e2445c',
-        'on hold' => '#797e93',
-        'hold' => '#797e93',
-        'on track' => '#00c875',
-        'ready for dev' => '#579bfc',
-        'ready to start' => '#579bfc',
-        'waiting for deployment' => '#a25ddc',
-        'outlining' => '#9d99b9',
-        'backlog' => '#c4c4c4',
-        'resources' => '#66ccff',
-        'in progress' => '#fdab3d',
-        'progressing' => '#fdab3d',
-        'stalled' => '#e2445c',
-        "haven't started" => '#c4c4c4',
-        'not started' => '#c4c4c4',
-        'critical' => '#bb3354',
-        'high' => '#e2445c',
-        'medium' => '#fdab3d',
-        'low' => '#579bfc',
-        'open' => '#c4c4c4',
-        'to do' => '#c4c4c4',
-        'blocked' => '#e2445c',
-        'closed' => '#9d99b9',
-        'cancelled' => '#797e93',
-        'canceled' => '#797e93',
-        'completed' => '#00c875',
-        'approved' => '#00c875',
-        'needs approval' => '#a25ddc',
-        'in review' => '#a25ddc',
-        'review' => '#a25ddc',
-        'feedback needed' => '#ff642e',
+        'done' => TonkPalette::GREEN,
+        'working on it' => TonkPalette::AMBER,
+        'stuck' => TonkPalette::RED,
+        'on hold' => TonkPalette::SLATE,
+        'hold' => TonkPalette::SLATE,
+        'on track' => TonkPalette::GREEN,
+        'ready for dev' => TonkPalette::BLUE,
+        'ready to start' => TonkPalette::BLUE,
+        'waiting for deployment' => TonkPalette::PLUM,
+        'outlining' => TonkPalette::LAVENDER,
+        'backlog' => TonkPalette::SLATE,
+        'resources' => TonkPalette::AQUA,
+        'in progress' => TonkPalette::AMBER,
+        'progressing' => TonkPalette::AMBER,
+        'stalled' => TonkPalette::RED,
+        "haven't started" => TonkPalette::SLATE,
+        'not started' => TonkPalette::SLATE,
+        'critical' => TonkPalette::CRIMSON,
+        'high' => TonkPalette::RED,
+        'medium' => TonkPalette::AMBER,
+        'low' => TonkPalette::BLUE,
+        'open' => TonkPalette::SLATE,
+        'to do' => TonkPalette::SLATE,
+        'blocked' => TonkPalette::RED,
+        'closed' => TonkPalette::LAVENDER,
+        'cancelled' => TonkPalette::CHARCOAL,
+        'canceled' => TonkPalette::CHARCOAL,
+        'completed' => TonkPalette::GREEN,
+        'approved' => TonkPalette::GREEN,
+        'needs approval' => TonkPalette::PLUM,
+        'in review' => TonkPalette::PLUM,
+        'review' => TonkPalette::PLUM,
+        'feedback needed' => TonkPalette::ORANGE,
     ];
 
     /**
@@ -83,20 +81,20 @@ trait InfersBoardColumnTypes
      * column gallery.
      */
     private const PRIORITY_OPTION_COLORS = [
-        'critical' => '#333333',
-        'urgent' => '#333333',
-        'highest' => '#333333',
-        'p0' => '#333333',
-        'high' => '#401694',
-        'p1' => '#401694',
-        'medium' => '#5559df',
-        'normal' => '#5559df',
-        'p2' => '#5559df',
-        'low' => '#579bfc',
-        'lowest' => '#579bfc',
-        'p3' => '#579bfc',
-        'p4' => '#579bfc',
-        'best effort' => '#579bfc',
+        'critical' => TonkPalette::CHARCOAL,
+        'urgent' => TonkPalette::CHARCOAL,
+        'highest' => TonkPalette::CHARCOAL,
+        'p0' => TonkPalette::CHARCOAL,
+        'high' => TonkPalette::PLUM,
+        'p1' => TonkPalette::PLUM,
+        'medium' => TonkPalette::LAVENDER,
+        'normal' => TonkPalette::LAVENDER,
+        'p2' => TonkPalette::LAVENDER,
+        'low' => TonkPalette::BLUE,
+        'lowest' => TonkPalette::BLUE,
+        'p3' => TonkPalette::BLUE,
+        'p4' => TonkPalette::BLUE,
+        'best effort' => TonkPalette::BLUE,
     ];
 
     /** Labels that read as a workflow status, so a dropdown list holding them becomes a Status column. */

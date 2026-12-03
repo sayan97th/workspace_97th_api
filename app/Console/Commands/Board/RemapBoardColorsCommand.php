@@ -16,8 +16,9 @@ use Illuminate\Console\Command;
  * command only says which palette it moves colors to.
  *
  * Options every subclass gets: `--board=*` (only these boards; folders are then
- * skipped since they belong to no board), `--only=*` (only these record types)
- * and `--dry-run` (list the changes, write nothing). Writes use `saveQuietly()`,
+ * skipped since they belong to no board) or `--all` (every board and folder), one
+ * of the two being required so a run never touches every board by accident,
+ * `--only=*` (only these record types) and `--dry-run` (list the changes, write nothing). Writes use `saveQuietly()`,
  * so no activity log entries or broadcasts are produced.
  */
 abstract class RemapBoardColorsCommand extends Command
@@ -30,7 +31,8 @@ abstract class RemapBoardColorsCommand extends Command
 
     /** The options every remap command shares, appended to each subclass's own signature line. */
     protected const SHARED_OPTIONS = '
-        {--board=* : Only these board ids, every board (and every sidebar folder) when omitted}
+        {--board=* : Only these board ids, the number at the end of the board URL}
+        {--all : Every board and every sidebar folder}
         {--only=* : Only these record types: options, buttons, tags, groups, folders}
         {--dry-run : Print what would change without writing to the database}';
 
@@ -49,6 +51,15 @@ abstract class RemapBoardColorsCommand extends Command
     {
         $this->is_dry_run = (bool) $this->option('dry-run');
         $board_ids = array_map('intval', (array) $this->option('board'));
+        $is_all = (bool) $this->option('all');
+
+        if ($is_all === ($board_ids !== [])) {
+            $this->error($is_all
+                ? 'Use either --board or --all, not both.'
+                : 'Choose the boards: --board={id} (the number in /boards/{id}), or --all for every board.');
+
+            return self::INVALID;
+        }
 
         $only = array_values(array_filter(array_map(fn ($type) => strtolower(trim((string) $type)), (array) $this->option('only'))));
         $unknown_types = array_diff($only, self::RECORD_TYPES);
@@ -57,6 +68,13 @@ abstract class RemapBoardColorsCommand extends Command
 
             return self::INVALID;
         }
+        $missing_board_ids = array_diff($board_ids, WorkspaceNavigationItem::whereIn('id', $board_ids)->pluck('id')->all());
+        if ($missing_board_ids !== []) {
+            $this->error('Unknown board id: '.implode(', ', $missing_board_ids).'. Use the number in the board URL, /boards/{id}.');
+
+            return self::INVALID;
+        }
+
         $this->record_types = $only === [] ? self::RECORD_TYPES : $only;
         $this->changed_counts = array_fill_keys($this->record_types, 0);
 

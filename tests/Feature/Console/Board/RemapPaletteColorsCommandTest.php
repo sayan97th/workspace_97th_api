@@ -27,7 +27,7 @@ beforeEach(function () {
 });
 
 test('Tonk colors roll back to the original palette, other colors stay', function () {
-    $this->artisan('board:remap-palette-colors')->assertSuccessful();
+    $this->artisan('board:remap-palette-colors', ['--all' => true])->assertSuccessful();
 
     expect(collect($this->status->fresh()->config['options'])->pluck('color')->all())
         ->toBe([ColorPalette::GREEN, ColorPalette::RED, '#fdab3d'])
@@ -36,7 +36,7 @@ test('Tonk colors roll back to the original palette, other colors stay', functio
 });
 
 test('a dry run writes nothing', function () {
-    $this->artisan('board:remap-palette-colors', ['--dry-run' => true])
+    $this->artisan('board:remap-palette-colors', ['--all' => true, '--dry-run' => true])
         ->expectsOutputToContain('Dry run, nothing was written.')
         ->assertSuccessful();
 
@@ -45,7 +45,13 @@ test('a dry run writes nothing', function () {
 });
 
 test('--board limits the remap to the given boards', function () {
-    $this->artisan('board:remap-palette-colors', ['--board' => [$this->board->id + 1000]])->assertSuccessful();
+    $other_board = WorkspaceNavigationItem::factory()->create([
+        'workspace_id' => $this->board->workspace_id,
+        'type' => WorkspaceNavigationItem::TYPE_LEAF,
+        'parent_id' => null,
+    ]);
+
+    $this->artisan('board:remap-palette-colors', ['--board' => [$other_board->id]])->assertSuccessful();
 
     expect($this->status->fresh()->config['options'][0]['color'])->toBe('#60943f');
 });

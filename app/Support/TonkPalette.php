@@ -3,9 +3,11 @@
 namespace App\Support;
 
 /**
- * Tonk's 18 color palette for 97th Floor, kept outside the pickers (they offer
- * {@see ColorPalette}). It maps colors both ways, by meaning (Done green, Stuck
- * red, In Prod moss) rather than by nearest hex:
+ * Tonk's 18 color palette for 97th Floor: the colors every picker offers and every
+ * server default uses (new Status/Label options, groups, imports, the seeder),
+ * mirrored from the frontend's `src/lib/color-palette.ts`; keep both in sync.
+ * It also maps colors both ways, by meaning (Done green, Stuck red, In Prod moss)
+ * rather than by nearest hex:
  *
  * - {@see fromColor()}: an original palette color, an old default or a monday.com
  *   color => its Tonk counterpart, used by `board:apply-tonk-colors`.
@@ -64,6 +66,18 @@ final class TonkPalette
         self::RED, self::CRIMSON, self::RUST, self::ORANGE, self::AMBER, self::MOSS,
         self::GREEN, self::SAGE, self::AQUA, self::TEAL, self::DEEP_TEAL, self::BLUE,
         self::ROSE, self::LAVENDER, self::PLUM, self::SAND, self::SLATE, self::CHARCOAL,
+    ];
+
+    /**
+     * Order used when the app picks a color on its own (new option, new group, new tag),
+     * contrasting hues first, quieter neutrals last. Mirrors the frontend's PALETTE_CYCLE.
+     *
+     * @var array<int, string>
+     */
+    public const CYCLE = [
+        self::GREEN, self::AMBER, self::RED, self::BLUE, self::PLUM, self::ORANGE,
+        self::TEAL, self::ROSE, self::MOSS, self::LAVENDER, self::RUST, self::AQUA,
+        self::DEEP_TEAL, self::SAND, self::CRIMSON, self::SAGE, self::SLATE, self::CHARCOAL,
     ];
 
     /**
@@ -175,6 +189,14 @@ final class TonkPalette
         self::SLATE => ColorPalette::SLATE,
         self::CHARCOAL => ColorPalette::CHARCOAL,
     ];
+
+    /** The color for the nth automatically colored record, wrapping around {@see CYCLE}. */
+    public static function cycle(int $index): string
+    {
+        $count = count(self::CYCLE);
+
+        return self::CYCLE[(($index % $count) + $count) % $count];
+    }
 
     /** The Tonk color for a known original or monday.com color, null for Tonk colors and custom picks. */
     public static function fromColor(?string $hex): ?string
