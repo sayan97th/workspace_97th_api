@@ -64,6 +64,7 @@ class BoardCommentResource extends JsonResource
                 ])
                 ->values(),
             'bookmarked_by_me' => $this->bookmarks->contains('user_id', $current_user_id),
+            'mentions_only_by_me' => $this->parent_id === null && $this->mentionsOnlyUsers->contains('user_id', $current_user_id),
             'scheduled_at' => $this->scheduled_at,
             'pinned' => $this->pinned,
             'is_resolved' => $this->resolved_at !== null,

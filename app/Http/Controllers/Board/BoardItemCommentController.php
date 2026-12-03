@@ -419,6 +419,28 @@ class BoardItemCommentController extends Controller
     }
 
     /**
+     * POST /api/boards/{item}/items/{board_item}/comments/{comment}/mentions-only
+     *
+     * Toggles the current user's "Notify me only when mentioned" on a
+     * top-level update: while on, replies and reactions in its thread no
+     * longer notify them, a mention still does.
+     */
+    public function toggleMentionsOnly(Request $request, WorkspaceNavigationItem $item, BoardItem $board_item, BoardItemComment $comment): JsonResponse
+    {
+        $this->ensureItemBelongsToBoard($item, $board_item);
+        $this->ensureCommentBelongsToItem($board_item, $comment);
+        abort_if($comment->parent_id !== null, 422, __('Only an update can be set to notify on mentions only.'));
+        $user_id = $request->user()?->id;
+
+        $setting = $comment->mentionsOnlyUsers()->where('user_id', $user_id)->first();
+        $setting ? $setting->delete() : $comment->mentionsOnlyUsers()->create(['user_id' => $user_id]);
+
+        return response()->json([
+            'comment' => new BoardItemCommentResource($comment->fresh($this->eagerLoads())),
+        ]);
+    }
+
+    /**
      * POST /api/boards/{item}/items/{board_item}/comments/{comment}/bookmark
      *
      * Toggles the current user's bookmark on the comment or reply, the same
@@ -537,7 +559,7 @@ class BoardItemCommentController extends Controller
      */
     private function eagerLoads(bool $with_replies = true): array
     {
-        $own = ['author', 'resolvedBy', 'likes.user', 'reactions.user', 'views.user', 'bookmarks', 'mentions', 'notifiedUsers', 'attachments'];
+        $own = ['author', 'resolvedBy', 'likes.user', 'reactions.user', 'views.user', 'bookmarks', 'mentionsOnlyUsers', 'mentions', 'notifiedUsers', 'attachments'];
 
         return $with_replies
             ? [...$own, ...array_map(fn ($relation) => "replies.{$relation}", $own)]

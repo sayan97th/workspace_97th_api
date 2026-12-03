@@ -734,6 +734,7 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
                 Route::post('{comment}/resolve', [BoardItemCommentController::class, 'toggleResolve']);
                 Route::post('{comment_id}/restore', [BoardItemCommentController::class, 'restore'])->whereNumber('comment_id');
                 Route::post('{comment}/bookmark', [BoardItemCommentController::class, 'toggleBookmark']);
+                Route::post('{comment}/mentions-only', [BoardItemCommentController::class, 'toggleMentionsOnly']);
                 Route::patch('{comment}/schedule', [BoardItemCommentController::class, 'updateSchedule']);
                 Route::get('{comment}/revisions', [BoardItemCommentController::class, 'revisions']);
                 Route::delete('{comment}/attachments/{comment_attachment}', [BoardItemCommentController::class, 'destroyAttachment']);
@@ -828,6 +829,7 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
             Route::post('{comment}/resolve', [BoardCommentController::class, 'toggleResolve']);
             Route::post('{comment_id}/restore', [BoardCommentController::class, 'restore'])->whereNumber('comment_id');
             Route::post('{comment}/bookmark', [BoardCommentController::class, 'toggleBookmark']);
+            Route::post('{comment}/mentions-only', [BoardCommentController::class, 'toggleMentionsOnly']);
             Route::patch('{comment}/schedule', [BoardCommentController::class, 'updateSchedule']);
             Route::get('{comment}/revisions', [BoardCommentController::class, 'revisions']);
             Route::delete('{comment}/attachments/{comment_attachment}', [BoardCommentController::class, 'destroyAttachment']);

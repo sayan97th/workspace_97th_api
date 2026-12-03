@@ -8,6 +8,7 @@ use App\Models\BoardCommentAttachment;
 use App\Models\BoardCommentBookmark;
 use App\Models\BoardCommentLike;
 use App\Models\BoardCommentMention;
+use App\Models\BoardCommentMentionsOnly;
 use App\Models\BoardCommentNotify;
 use App\Models\BoardCommentReaction;
 use App\Models\BoardCommentRevision;
@@ -17,6 +18,7 @@ use App\Models\BoardItemCommentAttachment;
 use App\Models\BoardItemCommentBookmark;
 use App\Models\BoardItemCommentLike;
 use App\Models\BoardItemCommentMention;
+use App\Models\BoardItemCommentMentionsOnly;
 use App\Models\BoardItemCommentNotify;
 use App\Models\BoardItemCommentReaction;
 use App\Models\BoardItemCommentRevision;
@@ -197,6 +199,31 @@ trait HasCommentThread
     public function bookmarks(): HasMany
     {
         return $this->hasMany($this->commentModel('Bookmark'), 'comment_id');
+    }
+
+    /**
+     * People who asked to hear about this update only when they are mentioned,
+     * see {@see BoardItemCommentMentionsOnly}.
+     *
+     * @return HasMany<BoardItemCommentMentionsOnly|BoardCommentMentionsOnly, $this>
+     */
+    public function mentionsOnlyUsers(): HasMany
+    {
+        return $this->hasMany($this->commentModel('MentionsOnly'), 'comment_id');
+    }
+
+    /**
+     * True when `$user_id` chose "Notify me only when mentioned" on this
+     * comment's thread, the setting lives on the top-level update.
+     */
+    public function isMentionsOnlyFor(int $user_id): bool
+    {
+        $root_id = $this->parent_id ?? $this->id;
+
+        return $this->commentModel('MentionsOnly')::query()
+            ->where('comment_id', $root_id)
+            ->where('user_id', $user_id)
+            ->exists();
     }
 
     /**

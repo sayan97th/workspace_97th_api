@@ -10,6 +10,7 @@ use App\Mail\Notifications\NotificationEmail;
 use App\Models\BoardComment;
 use App\Models\BoardItem;
 use App\Models\BoardItemComment;
+use App\Models\BoardItemCommentMentionsOnly;
 use App\Models\BoardItemNotificationMute;
 use App\Models\BoardNotificationMute;
 use App\Models\Notification;
@@ -27,6 +28,17 @@ use App\Support\VisibleBoards;
  */
 class NotificationService
 {
+    /**
+     * Thread activity a "Notify me only when mentioned" update silences, see
+     * {@see BoardItemCommentMentionsOnly}. Mentions and direct "Notify" pings
+     * are left out on purpose, they are aimed at the person.
+     */
+    private const THREAD_ACTIVITY_TYPES = [
+        Notification::TYPE_REPLIED_THREAD,
+        Notification::TYPE_REPLIED_UPDATE,
+        Notification::TYPE_REACTIONS,
+    ];
+
     public function __construct(private readonly SlackNotifier $slack_notifier) {}
 
     /**
@@ -102,6 +114,11 @@ class NotificationService
         }
 
         if ($board_item !== null && BoardItemNotificationMute::where('user_id', $recipient->id)->where('board_item_id', $board_item->id)->exists()) {
+            return null;
+        }
+
+        // "Notify me only when mentioned" on the update: its replies and reactions stay quiet, mentions still reach.
+        if ($comment !== null && in_array($type, self::THREAD_ACTIVITY_TYPES, true) && $comment->isMentionsOnlyFor($recipient->id)) {
             return null;
         }
 
