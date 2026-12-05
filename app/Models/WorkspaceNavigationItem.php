@@ -38,6 +38,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $item_column_label
  * @property int|null $item_column_width
  * @property int|null $sub_item_column_width
+ * @property array{search_query?: string, person_ids?: array<int, string>}|null $dashboard_settings
  * @property bool $is_favorite
  * @property bool $is_priority
  * @property bool $is_archived
@@ -62,6 +63,7 @@ use Illuminate\Support\Carbon;
  * @property-read BoardDoc|null $doc
  * @property-read Collection<int, BoardComment> $comments
  * @property-read Collection<int, BoardDiscussionView> $discussionViews
+ * @property-read Collection<int, DashboardBoard> $dashboardBoards
  */
 #[Fillable([
     'workspace_id',
@@ -80,6 +82,7 @@ use Illuminate\Support\Carbon;
     'item_column_label',
     'item_column_width',
     'sub_item_column_width',
+    'dashboard_settings',
     'is_favorite',
     'is_priority',
     'is_archived',
@@ -140,6 +143,9 @@ class WorkspaceNavigationItem extends Model
     public const ASSET_TYPE_DOC = 'doc';
 
     public const ASSET_TYPE_DASHBOARD = 'dashboard';
+
+    /** `view_key` of a dashboard leaf, the page that stacks its connected boards. */
+    public const VIEW_KEY_DASHBOARD = 'dashboard';
 
     public const ASSET_TYPE_WORKFLOW = 'workflow';
 
@@ -274,6 +280,17 @@ class WorkspaceNavigationItem extends Model
     }
 
     /**
+     * The boards a dashboard (`view_key = dashboard`) is connected to, in the order they are
+     * stacked on it, see {@see DashboardBoard}.
+     *
+     * @return HasMany<DashboardBoard, $this>
+     */
+    public function dashboardBoards(): HasMany
+    {
+        return $this->hasMany(DashboardBoard::class, 'dashboard_id')->orderBy('position');
+    }
+
+    /**
      * The body of a Doc (`view_key = doc`), see {@see BoardDoc}.
      *
      * @return HasOne<BoardDoc, $this>
@@ -384,6 +401,14 @@ class WorkspaceNavigationItem extends Model
     }
 
     /**
+     * Whether this leaf is a dashboard (`view_key = dashboard`) rather than a board or a doc.
+     */
+    public function isDashboard(): bool
+    {
+        return $this->type === self::TYPE_LEAF && $this->view_key === self::VIEW_KEY_DASHBOARD;
+    }
+
+    /**
      * Coarse asset-type bucket for the Content tab's "Asset type" filter —
      * board/doc/dashboard/workflow, derived from `view_key`.
      */
@@ -435,6 +460,7 @@ class WorkspaceNavigationItem extends Model
             'position' => 'integer',
             'item_column_width' => 'integer',
             'sub_item_column_width' => 'integer',
+            'dashboard_settings' => 'array',
         ];
     }
 }

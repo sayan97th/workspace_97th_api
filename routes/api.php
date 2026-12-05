@@ -73,6 +73,7 @@ use App\Http\Controllers\BrandingController as PublicBrandingController;
 use App\Http\Controllers\BroadcastAuthController;
 use App\Http\Controllers\Comment\CommentDraftController;
 use App\Http\Controllers\Comment\SavedReplyController;
+use App\Http\Controllers\Dashboard\DashboardBoardController;
 use App\Http\Controllers\Favorite\FavoriteController;
 use App\Http\Controllers\Feed\FeedUpdateController;
 use App\Http\Controllers\FeedbackController;
@@ -493,6 +494,15 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
     // frontend. No workspace slug needed: the item's own row says which
     // workspace it belongs to.
     Route::get('boards/{item}', [BoardController::class, 'show'])->middleware('board.visible');
+
+    // Dashboards, "Connect boards" like monday.com: the boards a dashboard stacks, the boards
+    // that could be added to it, and the shared text and People filter it opens with.
+    Route::prefix('dashboards/{item}')->middleware('board.visible')->group(function () {
+        Route::get('boards', [DashboardBoardController::class, 'index']);
+        Route::put('boards', [DashboardBoardController::class, 'sync']);
+        Route::get('board-options', [DashboardBoardController::class, 'options']);
+        Route::put('settings', [DashboardBoardController::class, 'updateSettings']);
+    });
 
     // Board invitations — email-invite a person to view a single board,
     // independent of full workspace membership. Powers the board header's
