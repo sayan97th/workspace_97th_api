@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Http\Controllers\Board\BoardInvitationController;
 use App\Models\User;
 use App\Models\WorkspaceNavigationItem;
 use Illuminate\Support\Facades\DB;
@@ -10,10 +11,11 @@ use Illuminate\Validation\ValidationException;
 /**
  * Gates board-management actions (invite/remove people, rename, change type,
  * archive, delete, duplicate, ...): allowed for the board's own creator, the
- * board's workspace owner, or a user holding one of {@see PRIVILEGED_GLOBAL_ROLES}.
+ * board's workspace owner, a dashboard owner ({@see DashboardOwners}), or a user
+ * holding one of {@see PRIVILEGED_GLOBAL_ROLES}.
  * Shared by every controller that needs this same check instead of each
  * re-deriving it (previously duplicated in
- * {@see \App\Http\Controllers\Board\BoardInvitationController}).
+ * {@see BoardInvitationController}).
  */
 class BoardManagementGate
 {
@@ -33,6 +35,11 @@ class BoardManagementGate
         }
 
         if ($item->created_by_id === $user->id) {
+            return true;
+        }
+
+        // A person made an owner in the dashboard's "Invite team members & guests" dialog.
+        if (DashboardOwners::isAddedOwner($item, $user)) {
             return true;
         }
 

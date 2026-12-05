@@ -74,6 +74,7 @@ use App\Http\Controllers\BroadcastAuthController;
 use App\Http\Controllers\Comment\CommentDraftController;
 use App\Http\Controllers\Comment\SavedReplyController;
 use App\Http\Controllers\Dashboard\DashboardBoardController;
+use App\Http\Controllers\Dashboard\DashboardPermissionController;
 use App\Http\Controllers\Dashboard\DashboardWidgetController;
 use App\Http\Controllers\Favorite\FavoriteController;
 use App\Http\Controllers\Feed\FeedUpdateController;
@@ -512,6 +513,14 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
         Route::delete('widgets/{widget}', [DashboardWidgetController::class, 'destroy']);
         Route::post('widgets/{widget}/duplicate', [DashboardWidgetController::class, 'duplicate']);
         Route::get('widget-data', [DashboardWidgetController::class, 'data'])->middleware('throttle:120,1');
+
+        // Dashboard permissions ("Invite team members & guests"): people, owners (crown) and the
+        // connected boards each person still needs access to.
+        Route::get('members', [DashboardPermissionController::class, 'index']);
+        Route::post('members', [DashboardPermissionController::class, 'store']);
+        Route::patch('members/{member}', [DashboardPermissionController::class, 'update']);
+        Route::delete('members/{member}', [DashboardPermissionController::class, 'destroy']);
+        Route::post('members/{member}/board-access', [DashboardPermissionController::class, 'grantBoardAccess']);
     });
 
     // Board invitations — email-invite a person to view a single board,

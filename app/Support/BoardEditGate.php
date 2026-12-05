@@ -89,6 +89,11 @@ class BoardEditGate
             return self::LEVEL_FULL;
         }
 
+        // Dashboard owners added in its permissions dialog, even a guest (workspace `viewer`).
+        if (DashboardOwners::isAddedOwner($item, $user)) {
+            return self::LEVEL_FULL;
+        }
+
         if ($membership_role === self::READ_ONLY_WORKSPACE_ROLE) {
             return self::LEVEL_NONE;
         }

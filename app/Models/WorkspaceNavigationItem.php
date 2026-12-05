@@ -366,7 +366,7 @@ class WorkspaceNavigationItem extends Model
     public function collaborators(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'board_collaborators', 'board_id', 'user_id')
-            ->withPivot('invited_by')
+            ->withPivot('invited_by', 'is_owner')
             ->withTimestamps();
     }
 
