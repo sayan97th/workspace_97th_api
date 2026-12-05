@@ -182,3 +182,52 @@ test('the sign in branding is public and leaves internal details out', function 
         ->assertJsonMissingPath('support_email')
         ->assertJsonMissingPath('announcement');
 });
+
+test('an uploaded favicon is stored as a centered square png so browsers never stretch it', function () {
+    $this->actingAs($this->admin, 'api')
+        ->post('/api/admin/organization/assets/favicon', ['file' => UploadedFile::fake()->image('wide-favicon.webp', 1200, 300)], ['Accept' => 'application/json'])
+        ->assertOk();
+
+    $path = AccountSetting::current()->favicon_path;
+    expect($path)->toEndWith('.png');
+
+    [$width, $height, $type] = getimagesizefromstring(Storage::disk(config('filesystems.app_disk'))->get($path));
+    expect($width)->toBe(512)
+        ->and($height)->toBe(512)
+        ->and($type)->toBe(IMAGETYPE_PNG);
+});
+
+test('a favicon too small to stay sharp is refused and the current one is kept', function () {
+    $this->actingAs($this->admin, 'api')
+        ->post('/api/admin/organization/assets/favicon', ['file' => UploadedFile::fake()->image('favicon.png', 64, 64)], ['Accept' => 'application/json'])
+        ->assertOk();
+    $current_path = AccountSetting::current()->favicon_path;
+
+    $this->actingAs($this->admin, 'api')
+        ->post('/api/admin/organization/assets/favicon', ['file' => UploadedFile::fake()->image('tiny.png', 16, 16)], ['Accept' => 'application/json'])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['file']);
+
+    expect(AccountSetting::current()->favicon_path)->toBe($current_path);
+    Storage::disk(config('filesystems.app_disk'))->assertExists($current_path);
+});
+
+test('the normalize favicon command squares a favicon stored before uploads were normalized', function () {
+    $disk = Storage::disk(config('filesystems.app_disk'));
+    $old_path = 'account-branding/1/favicon/legacy.png';
+    $legacy_file = UploadedFile::fake()->image('legacy.png', 1895, 1650);
+    $disk->put($old_path, file_get_contents($legacy_file->getRealPath()));
+    AccountSetting::current()->update(['favicon_path' => $old_path]);
+
+    $this->artisan('organization:normalize-favicon')->assertSuccessful();
+
+    $new_path = AccountSetting::current()->favicon_path;
+    expect($new_path)->not->toBe($old_path)->toEndWith('.png');
+    $disk->assertMissing($old_path);
+    [$width, $height] = getimagesizefromstring($disk->get($new_path));
+    expect([$width, $height])->toBe([512, 512]);
+
+    $this->artisan('organization:normalize-favicon')
+        ->expectsOutputToContain('already a square PNG')
+        ->assertSuccessful();
+});
