@@ -64,6 +64,7 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, BoardComment> $comments
  * @property-read Collection<int, BoardDiscussionView> $discussionViews
  * @property-read Collection<int, DashboardBoard> $dashboardBoards
+ * @property-read Collection<int, DashboardWidget> $dashboardWidgets
  */
 #[Fillable([
     'workspace_id',
@@ -288,6 +289,16 @@ class WorkspaceNavigationItem extends Model
     public function dashboardBoards(): HasMany
     {
         return $this->hasMany(DashboardBoard::class, 'dashboard_id')->orderBy('position');
+    }
+
+    /**
+     * The widgets a dashboard (`view_key = dashboard`) lays out on its grid, see {@see DashboardWidget}.
+     *
+     * @return HasMany<DashboardWidget, $this>
+     */
+    public function dashboardWidgets(): HasMany
+    {
+        return $this->hasMany(DashboardWidget::class, 'dashboard_id')->orderBy('id');
     }
 
     /**

@@ -43,6 +43,9 @@ use Illuminate\Support\Facades\DB;
 
 class BoardItemController extends Controller
 {
+    /** The largest page `index()` serves, see its `limit` parameter. */
+    private const MAX_ITEMS_PAGE_SIZE = 500;
+
     public function __construct(
         private readonly BoardItemFilterService $filter_service,
         private readonly BoardViewResolver $view_resolver,
@@ -81,6 +84,11 @@ class BoardItemController extends Controller
      *
      * Optionally narrowed to specific root items via `item_ids[]` (at most 500), how a board
      * reloads the rows an automation changed without reloading whole tables.
+     *
+     * Optionally paged via `limit` (1 to 500) and `offset`, how a very large table (thousands
+     * of rows, a dashboard stacking several boards) streams in as the viewer scrolls instead
+     * of in one huge response. A paged call adds `meta.has_more` and `meta.next_offset`,
+     * a call without `limit` keeps returning every row, unchanged.
      */
     public function index(Request $request, WorkspaceNavigationItem $item): JsonResponse
     {
@@ -141,11 +149,30 @@ class BoardItemController extends Controller
             $request->query('timezone'),
         );
 
-        $items = $query->get();
+        $page = $this->pageParams($request);
+
+        if ($page === null) {
+            $items = $query->get();
+            $this->attachMirrorValues($items, $view->id, BoardColumn::SCOPE_ITEM);
+
+            return response()->json([
+                'data' => BoardItemResource::collection($items),
+            ]);
+        }
+
+        // One row past the page tells whether another page follows, without a COUNT over the
+        // whole table. `id` breaks ties between equal positions so pages never overlap.
+        $items = $query->orderBy('id')->offset($page['offset'])->limit($page['limit'] + 1)->get();
+        $has_more = $items->count() > $page['limit'];
+        $items = $items->take($page['limit'])->values();
         $this->attachMirrorValues($items, $view->id, BoardColumn::SCOPE_ITEM);
 
         return response()->json([
             'data' => BoardItemResource::collection($items),
+            'meta' => [
+                'has_more' => $has_more,
+                'next_offset' => $page['offset'] + $items->count(),
+            ],
         ]);
     }
 
@@ -1086,6 +1113,25 @@ class BoardItemController extends Controller
         $group_ids = $request->query('group_ids');
 
         return is_array($group_ids) ? array_map('intval', $group_ids) : [];
+    }
+
+    /**
+     * Reads `limit` and `offset` from the query string, see `index()`. Null when the call is not paged.
+     *
+     * @return array{limit: int, offset: int}|null
+     */
+    private function pageParams(Request $request): ?array
+    {
+        $validated = $request->validate([
+            'limit' => ['nullable', 'integer', 'min:1', 'max:'.self::MAX_ITEMS_PAGE_SIZE],
+            'offset' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        if (! isset($validated['limit'])) {
+            return null;
+        }
+
+        return ['limit' => (int) $validated['limit'], 'offset' => (int) ($validated['offset'] ?? 0)];
     }
 
     /**

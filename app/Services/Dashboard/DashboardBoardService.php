@@ -172,7 +172,8 @@ class DashboardBoardService
                 ->all(),
         ];
 
-        $dashboard->update(['dashboard_settings' => $normalized]);
+        // Other keys (e.g. `widgets_seeded`) stay as they were.
+        $dashboard->update(['dashboard_settings' => [...($dashboard->dashboard_settings ?? []), ...$normalized]]);
 
         return $normalized;
     }

@@ -738,3 +738,58 @@ test('duplicating an item keeps its priority flag and skips archived subitems', 
         ->assertJsonPath('items.0.is_priority', true)
         ->assertJsonCount(1, 'items.0.children');
 });
+
+test('the items index serves a table in pages when a limit is given', function () {
+    [$board, $group] = createItemTestBoard();
+    $user = User::factory()->create();
+    // Two rows share a position, the id tie break keeps them on separate pages without overlap.
+    $positions = [0, 1, 1, 2, 3];
+    $ids = collect($positions)->map(fn ($position, $index) => $board->items()
+        ->create(['group_id' => $group->id, 'name' => "Row {$index}", 'position' => $position])->id);
+
+    $first = $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?group_ids[]={$group->id}&limit=2");
+    $first->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('meta.has_more', true)
+        ->assertJsonPath('meta.next_offset', 2);
+
+    $second = $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?group_ids[]={$group->id}&limit=2&offset=2");
+    $last = $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?group_ids[]={$group->id}&limit=2&offset=4");
+    $last->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('meta.has_more', false)
+        ->assertJsonPath('meta.next_offset', 5);
+
+    $paged_ids = collect([$first, $second, $last])->flatMap(fn ($response) => collect($response->json('data'))->pluck('id'));
+    // Every row exactly once, in position order (item ids are random, so ties follow id order).
+    expect($paged_ids->unique()->count())->toBe(5)
+        ->and($paged_ids->sort()->values()->all())->toBe($ids->sort()->values()->all())
+        ->and($paged_ids->first())->toBe($ids->first())
+        ->and($paged_ids->last())->toBe($ids->last());
+});
+
+test('the items index without a limit keeps returning every row and no meta', function () {
+    [$board, $group] = createItemTestBoard();
+    $user = User::factory()->create();
+    foreach (range(0, 2) as $position) {
+        $board->items()->create(['group_id' => $group->id, 'name' => "Row {$position}", 'position' => $position]);
+    }
+
+    $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?group_ids[]={$group->id}")
+        ->assertOk()
+        ->assertJsonCount(3, 'data')
+        ->assertJsonMissingPath('meta');
+});
+
+test('the items index rejects a page larger than the maximum', function () {
+    [$board] = createItemTestBoard();
+    $user = User::factory()->create();
+
+    $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?limit=501")
+        ->assertUnprocessable();
+});

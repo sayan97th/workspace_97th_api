@@ -74,6 +74,7 @@ use App\Http\Controllers\BroadcastAuthController;
 use App\Http\Controllers\Comment\CommentDraftController;
 use App\Http\Controllers\Comment\SavedReplyController;
 use App\Http\Controllers\Dashboard\DashboardBoardController;
+use App\Http\Controllers\Dashboard\DashboardWidgetController;
 use App\Http\Controllers\Favorite\FavoriteController;
 use App\Http\Controllers\Feed\FeedUpdateController;
 use App\Http\Controllers\FeedbackController;
@@ -502,6 +503,15 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
         Route::put('boards', [DashboardBoardController::class, 'sync']);
         Route::get('board-options', [DashboardBoardController::class, 'options']);
         Route::put('settings', [DashboardBoardController::class, 'updateSettings']);
+
+        // Widgets ("Add widget"): cards on the dashboard grid and the board data they read.
+        Route::get('widgets', [DashboardWidgetController::class, 'index']);
+        Route::post('widgets', [DashboardWidgetController::class, 'store']);
+        Route::put('widgets/layout', [DashboardWidgetController::class, 'saveLayout']);
+        Route::patch('widgets/{widget}', [DashboardWidgetController::class, 'update']);
+        Route::delete('widgets/{widget}', [DashboardWidgetController::class, 'destroy']);
+        Route::post('widgets/{widget}/duplicate', [DashboardWidgetController::class, 'duplicate']);
+        Route::get('widget-data', [DashboardWidgetController::class, 'data'])->middleware('throttle:120,1');
     });
 
     // Board invitations — email-invite a person to view a single board,
