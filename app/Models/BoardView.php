@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property array<string, mixed>|null $form_config
  * @property array<string, mixed>|null $calendar_config
  * @property array<string, mixed>|null $gantt_config
+ * @property array<string, mixed>|null $dashboard_config
  * @property string|null $form_token
  * @property string|null $emoji
  * @property string|null $description
@@ -58,6 +59,7 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, BoardGroup> $groups
  * @property-read BoardView|null $sourceView
  * @property-read Collection<int, BoardView> $filterViews
+ * @property-read Collection<int, DashboardWidget> $dashboardWidgets
  */
 #[Fillable([
     'board_id',
@@ -69,6 +71,7 @@ use Illuminate\Support\Carbon;
     'form_config',
     'calendar_config',
     'gantt_config',
+    'dashboard_config',
     'form_token',
     'emoji',
     'description',
@@ -204,6 +207,16 @@ class BoardView extends Model
     }
 
     /**
+     * The widgets a Dashboard tab (`view_type = dashboard`) lays out on its grid, see {@see DashboardWidget}.
+     *
+     * @return HasMany<DashboardWidget, $this>
+     */
+    public function dashboardWidgets(): HasMany
+    {
+        return $this->hasMany(DashboardWidget::class, 'board_view_id')->orderBy('id');
+    }
+
+    /**
      * This tab's public "Share view" link, when one was ever created.
      *
      * @return HasOne<BoardViewShareLink, $this>
@@ -233,6 +246,7 @@ class BoardView extends Model
             'form_config' => 'array',
             'calendar_config' => 'array',
             'gantt_config' => 'array',
+            'dashboard_config' => 'array',
         ];
     }
 }

@@ -44,6 +44,7 @@ use App\Http\Controllers\Board\BoardAutomationManageController;
 use App\Http\Controllers\Board\BoardColumnConnectController;
 use App\Http\Controllers\Board\BoardColumnController;
 use App\Http\Controllers\Board\BoardCommentController;
+use App\Http\Controllers\Board\BoardDashboardViewController;
 use App\Http\Controllers\Board\BoardDocController;
 use App\Http\Controllers\Board\BoardExportController;
 use App\Http\Controllers\Board\BoardFormController;
@@ -809,6 +810,18 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
             Route::get('{board_view}/chart-data', [BoardViewController::class, 'chartData']);
             Route::post('{board_view}/pin', [BoardViewController::class, 'togglePin']);
             Route::post('{board_view}/lock', [BoardViewController::class, 'toggleLock']);
+
+            // A Dashboard tab: widgets reading this board, like monday.com's board dashboard view.
+            Route::prefix('{board_view}/dashboard')->group(function () {
+                Route::get('/', [BoardDashboardViewController::class, 'show']);
+                Route::put('settings', [BoardDashboardViewController::class, 'updateSettings']);
+                Route::get('widget-data', [BoardDashboardViewController::class, 'data'])->middleware('throttle:120,1');
+                Route::post('widgets', [BoardDashboardViewController::class, 'store']);
+                Route::put('widgets/layout', [BoardDashboardViewController::class, 'saveLayout']);
+                Route::patch('widgets/{widget}', [BoardDashboardViewController::class, 'update']);
+                Route::delete('widgets/{widget}', [BoardDashboardViewController::class, 'destroy']);
+                Route::post('widgets/{widget}/duplicate', [BoardDashboardViewController::class, 'duplicate']);
+            });
 
             Route::get('{board_view}/form', [BoardFormController::class, 'show']);
             Route::patch('{board_view}/form', [BoardFormController::class, 'update']);

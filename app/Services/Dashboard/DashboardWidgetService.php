@@ -2,6 +2,7 @@
 
 namespace App\Services\Dashboard;
 
+use App\Models\BoardView;
 use App\Models\DashboardWidget;
 use App\Models\User;
 use App\Models\WorkspaceNavigationItem;
@@ -15,6 +16,10 @@ use Illuminate\Validation\ValidationException;
  *
  * A widget only stores its title, where it sits (`layout`) and how it reads the boards
  * (`settings`), never a copy of board data, so it always shows what the boards hold now.
+ *
+ * Widgets live on a dashboard leaf ({@see WorkspaceNavigationItem}, `view_key = dashboard`)
+ * or on a board's Dashboard tab ({@see BoardView}, `view_type = dashboard`). Both expose
+ * `dashboardWidgets()`, so every method below works for either.
  */
 class DashboardWidgetService
 {
@@ -55,7 +60,7 @@ class DashboardWidgetService
      *
      * @return array<int, array<string, mixed>>
      */
-    public function widgets(WorkspaceNavigationItem $dashboard, ?User $user = null): array
+    public function widgets(WorkspaceNavigationItem|BoardView $dashboard, ?User $user = null): array
     {
         $this->seedDefaultWidgets($dashboard, $user);
 
@@ -68,7 +73,7 @@ class DashboardWidgetService
      * @param  array<string, mixed>|null  $settings
      * @param  array<string, mixed>|null  $layout
      */
-    public function create(WorkspaceNavigationItem $dashboard, User $user, string $kind, ?string $title, ?array $settings, ?array $layout): DashboardWidget
+    public function create(WorkspaceNavigationItem|BoardView $dashboard, User $user, string $kind, ?string $title, ?array $settings, ?array $layout): DashboardWidget
     {
         $this->ensureRoomForAnother($dashboard);
         $defaults = self::KINDS[$kind];
@@ -114,7 +119,7 @@ class DashboardWidgetService
     /**
      * "Duplicate": a copy right under the original, with " (copy)" after its title.
      */
-    public function duplicate(WorkspaceNavigationItem $dashboard, DashboardWidget $widget, User $user): DashboardWidget
+    public function duplicate(WorkspaceNavigationItem|BoardView $dashboard, DashboardWidget $widget, User $user): DashboardWidget
     {
         $this->ensureRoomForAnother($dashboard);
         $layout = $widget->layout;
@@ -134,7 +139,7 @@ class DashboardWidgetService
      * @param  array<int, array{id: int, x: int, y: int, w: int, h: int}>  $layouts
      * @return array<int, array<string, mixed>>
      */
-    public function saveLayout(WorkspaceNavigationItem $dashboard, array $layouts): array
+    public function saveLayout(WorkspaceNavigationItem|BoardView $dashboard, array $layouts): array
     {
         $widgets = $dashboard->dashboardWidgets()->get()->keyBy('id');
 
@@ -196,14 +201,14 @@ class DashboardWidgetService
         return $title === '' ? null : mb_substr($title, 0, 120);
     }
 
-    private function bottomRow(WorkspaceNavigationItem $dashboard): int
+    private function bottomRow(WorkspaceNavigationItem|BoardView $dashboard): int
     {
         return (int) $dashboard->dashboardWidgets()->get()
             ->map(fn (DashboardWidget $widget) => (int) $widget->layout['y'] + (int) $widget->layout['h'])
             ->max();
     }
 
-    private function ensureRoomForAnother(WorkspaceNavigationItem $dashboard): void
+    private function ensureRoomForAnother(WorkspaceNavigationItem|BoardView $dashboard): void
     {
         if ($dashboard->dashboardWidgets()->count() >= self::MAX_WIDGETS) {
             throw ValidationException::withMessages([
@@ -213,28 +218,78 @@ class DashboardWidgetService
     }
 
     /**
-     * Runs once per dashboard: a Table widget showing the connected boards. A dashboard
-     * whose owner deleted every widget stays empty, the flag lives in `dashboard_settings`.
+     * Runs once per dashboard. A dashboard leaf gets a Table widget showing its connected
+     * boards; a board's Dashboard tab gets a small overview of that board (Numbers, Battery
+     * and a Chart), like monday.com's starter widgets. A dashboard whose owner deleted every
+     * widget stays empty, the flag lives in `dashboard_settings` / `dashboard_config`.
      */
-    private function seedDefaultWidgets(WorkspaceNavigationItem $dashboard, ?User $user): void
+    private function seedDefaultWidgets(WorkspaceNavigationItem|BoardView $dashboard, ?User $user): void
     {
-        $settings = $dashboard->dashboard_settings ?? [];
+        $settings = $this->ownerSettings($dashboard);
         if (! empty($settings['widgets_seeded'])) {
             return;
         }
 
         DB::transaction(function () use ($dashboard, $settings, $user) {
             if (! $dashboard->dashboardWidgets()->exists()) {
-                $dashboard->dashboardWidgets()->create([
-                    'kind' => 'table',
-                    'title' => 'Table',
-                    'layout' => ['x' => 0, 'y' => 0, 'w' => self::GRID_COLUMNS, 'h' => self::KINDS['table']['h']],
-                    'settings' => [],
-                    'created_by_id' => $user?->id,
-                ]);
+                foreach ($this->starterWidgets($dashboard) as $starter) {
+                    $dashboard->dashboardWidgets()->create([...$starter, 'created_by_id' => $user?->id]);
+                }
             }
 
-            $dashboard->update(['dashboard_settings' => [...$settings, 'widgets_seeded' => true]]);
+            $this->saveOwnerSettings($dashboard, [...$settings, 'widgets_seeded' => true]);
         });
+    }
+
+    /**
+     * @return array<int, array{kind: string, title: string, layout: array{x: int, y: int, w: int, h: int}, settings: array<string, mixed>}>
+     */
+    private function starterWidgets(WorkspaceNavigationItem|BoardView $dashboard): array
+    {
+        if ($dashboard instanceof WorkspaceNavigationItem) {
+            return [[
+                'kind' => 'table',
+                'title' => 'Table',
+                'layout' => ['x' => 0, 'y' => 0, 'w' => self::GRID_COLUMNS, 'h' => self::KINDS['table']['h']],
+                'settings' => [],
+            ]];
+        }
+
+        return [
+            [
+                'kind' => 'numbers',
+                'title' => 'Total items',
+                'layout' => ['x' => 0, 'y' => 0, 'w' => 4, 'h' => 5],
+                'settings' => ['aggregate' => 'count', 'unit_position' => 'left', 'decimals' => 0, 'accent' => '#0073ea'],
+            ],
+            [
+                'kind' => 'battery',
+                'title' => 'Progress',
+                'layout' => ['x' => 4, 'y' => 0, 'w' => 8, 'h' => 5],
+                'settings' => [],
+            ],
+            [
+                'kind' => 'chart',
+                'title' => 'Items by status',
+                'layout' => ['x' => 0, 'y' => 5, 'w' => self::GRID_COLUMNS, 'h' => self::KINDS['chart']['h']],
+                'settings' => ['chart_type' => 'bar', 'aggregate' => 'count', 'date_bucket' => 'month', 'show_labels' => true],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function ownerSettings(WorkspaceNavigationItem|BoardView $dashboard): array
+    {
+        return ($dashboard instanceof BoardView ? $dashboard->dashboard_config : $dashboard->dashboard_settings) ?? [];
+    }
+
+    /**
+     * @param  array<string, mixed>  $settings
+     */
+    public function saveOwnerSettings(WorkspaceNavigationItem|BoardView $dashboard, array $settings): void
+    {
+        $dashboard->update($dashboard instanceof BoardView ? ['dashboard_config' => $settings] : ['dashboard_settings' => $settings]);
     }
 }

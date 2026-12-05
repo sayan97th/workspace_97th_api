@@ -170,16 +170,7 @@ class DashboardBoardService
     public function updateSettings(WorkspaceNavigationItem $dashboard, array $settings): array
     {
         $connected_ids = $dashboard->dashboardBoards()->pluck('board_id')->map(fn ($id) => (string) $id)->all();
-
-        $normalized = [
-            'search_query' => trim((string) ($settings['search_query'] ?? '')),
-            'person_ids' => collect($settings['person_ids'] ?? [])
-                ->map(fn ($id) => (string) $id)
-                ->unique()
-                ->values()
-                ->all(),
-            'board_filters' => $this->normalizeBoardFilters($settings['board_filters'] ?? [], $connected_ids),
-        ];
+        $normalized = $this->normalizeSettings($settings, $connected_ids);
 
         // Other keys (e.g. `widgets_seeded`) stay as they were.
         $dashboard->update(['dashboard_settings' => [...($dashboard->dashboard_settings ?? []), ...$normalized]]);
@@ -195,7 +186,38 @@ class DashboardBoardService
      */
     public function settings(WorkspaceNavigationItem $dashboard): array
     {
-        $settings = $dashboard->dashboard_settings ?? [];
+        return $this->presentSettings($dashboard->dashboard_settings ?? []);
+    }
+
+    /**
+     * A saved filter (text, people and per board filters) cleaned for storage: only boards in
+     * `$board_ids` keep their filter. Shared with a board's Dashboard tab.
+     *
+     * @param  array<string, mixed>  $settings
+     * @param  array<int, string>  $board_ids
+     * @return array{search_query: string, person_ids: array<int, string>, board_filters: array<string, mixed>}
+     */
+    public function normalizeSettings(array $settings, array $board_ids): array
+    {
+        return [
+            'search_query' => trim((string) ($settings['search_query'] ?? '')),
+            'person_ids' => collect($settings['person_ids'] ?? [])
+                ->map(fn ($id) => (string) $id)
+                ->unique()
+                ->values()
+                ->all(),
+            'board_filters' => $this->normalizeBoardFilters($settings['board_filters'] ?? [], $board_ids),
+        ];
+    }
+
+    /**
+     * A stored filter as the page reads it, with defaults for one never saved.
+     *
+     * @param  array<string, mixed>  $settings
+     * @return array{search_query: string, person_ids: array<int, string>, board_filters: object}
+     */
+    public function presentSettings(array $settings): array
+    {
         $board_filters = is_array($settings['board_filters'] ?? null) ? $settings['board_filters'] : [];
 
         return [

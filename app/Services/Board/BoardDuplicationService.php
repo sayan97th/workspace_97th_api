@@ -2,6 +2,7 @@
 
 namespace App\Services\Board;
 
+use App\Enums\BoardViewType;
 use App\Http\Controllers\Board\BoardViewController;
 use App\Http\Controllers\Workspace\WorkspaceNavigationItemController;
 use App\Models\BoardColumn;
@@ -97,6 +98,8 @@ class BoardDuplicationService
                 'created_by_id' => $created_by_id,
             ], $overrides));
 
+            $this->copyDashboardWidgets($source, $view_copy, $target_item, $created_by_id);
+
             foreach ($source->columns as $column) {
                 $column_copy = $view_copy->columns()->create([
                     'board_id' => $target_item->id,
@@ -165,6 +168,37 @@ class BoardDuplicationService
 
             return ['view' => $view_copy, 'column_id_map' => $column_id_map, 'group_id_map' => $group_id_map];
         });
+    }
+
+    /**
+     * A Dashboard tab's widgets and saved filter travel with its copy. Widgets name columns by
+     * type and title, so they keep working on another board; the per board filter names
+     * column ids and is only kept when the copy stays on the same board.
+     */
+    private function copyDashboardWidgets(BoardView $source, BoardView $view_copy, WorkspaceNavigationItem $target_item, ?int $created_by_id): void
+    {
+        if ($source->view_type !== BoardViewType::Dashboard->value) {
+            return;
+        }
+
+        $config = $source->dashboard_config ?? [];
+        if ($target_item->id !== $source->board_id) {
+            unset($config['board_filters']);
+        }
+        $view_copy->update(['dashboard_config' => [...$config, 'widgets_seeded' => true]]);
+
+        foreach ($source->dashboardWidgets()->get() as $widget) {
+            $settings = $widget->settings ?? [];
+            unset($settings['board_ids']);
+
+            $view_copy->dashboardWidgets()->create([
+                'kind' => $widget->kind,
+                'title' => $widget->title,
+                'layout' => $widget->layout,
+                'settings' => $settings,
+                'created_by_id' => $created_by_id,
+            ]);
+        }
     }
 
     /**

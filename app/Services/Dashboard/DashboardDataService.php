@@ -56,16 +56,29 @@ class DashboardDataService
      */
     public function build(WorkspaceNavigationItem $dashboard, User $user): array
     {
-        $links = $dashboard->dashboardBoards()->with('board')->get()
-            ->filter(fn (DashboardBoard $link) => $link->board !== null && ! $link->board->is_archived && VisibleBoards::canView($user, $link->board));
+        $boards = $dashboard->dashboardBoards()->with('board')->get()
+            ->map(fn (DashboardBoard $link) => $link->board)
+            ->filter(fn (?WorkspaceNavigationItem $board) => $board !== null && ! $board->is_archived && VisibleBoards::canView($user, $board))
+            ->values();
 
+        return $this->buildForBoards($boards, $user);
+    }
+
+    /**
+     * The same payload for a given list of boards: a board's Dashboard tab reads only its own
+     * board. Callers have already checked the viewer may open every board in the list.
+     *
+     * @param  Collection<int, WorkspaceNavigationItem>  $source_boards
+     * @return array{boards: array<int, array<string, mixed>>, people: array<int, array<string, mixed>>, is_truncated: bool, max_items: int}
+     */
+    public function buildForBoards(Collection $source_boards, User $user): array
+    {
         $remaining = self::MAX_ITEMS;
         $is_truncated = false;
         $boards = [];
         $person_ids = collect();
 
-        foreach ($links as $link) {
-            $board = $link->board;
+        foreach ($source_boards as $board) {
             $payload = $this->boardData($board, $user, $remaining, $is_truncated);
             $remaining -= count($payload['items']);
 
