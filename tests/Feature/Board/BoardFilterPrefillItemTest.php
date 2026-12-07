@@ -88,15 +88,27 @@ test('an item created under the Person filter "me" is assigned to its creator an
     expect(filterPrefillVisibleIds($this, $board, $user, ['selected_person_ids' => [(string) $user->id]]))->toBe([$created_id]);
 });
 
-test('an item created without the filtered values is left out by the server filter', function () {
-    [$board, $group, , , , $user] = createFilterPrefillBoard();
+test('an item created without any values is still assigned to its creator and stays in the "assigned to me" list', function () {
+    [$board, $group, $owner, , , $user] = createFilterPrefillBoard();
+
+    $created_id = $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", ['name' => 'New item', 'group_id' => $group->id])
+        ->assertCreated()
+        ->assertJsonPath("item.values.{$owner->id}", [(string) $user->id])
+        ->json('item.id');
+
+    expect(filterPrefillVisibleIds($this, $board, $user, ['selected_person_ids' => [(string) $user->id]]))->toBe([$created_id]);
+});
+
+test('an item the filters still hide is left out by the server filter', function () {
+    [$board, $group, , $status, , $user] = createFilterPrefillBoard();
 
     $this->actingAs($user, 'api')
         ->postJson("/api/boards/{$board->id}/items", ['name' => 'New item', 'group_id' => $group->id])
         ->assertCreated();
 
-    // The row hold keeps it on screen for a moment, the server never returns it under this filter.
-    expect(filterPrefillVisibleIds($this, $board, $user, ['selected_person_ids' => [(string) $user->id]]))->toBe([]);
+    // Nothing sets a Status, so the row hold keeps it on screen for a moment, the server never returns it.
+    expect(filterPrefillVisibleIds($this, $board, $user, ['quick_filter_selections' => [(string) $status->id => ['done']]]))->toBe([]);
 });
 
 test('a single Status quick pick and a Dropdown pick are stored with the new item and match the quick filter', function () {

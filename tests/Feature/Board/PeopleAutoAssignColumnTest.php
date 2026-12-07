@@ -108,16 +108,19 @@ test('the creator is not notified about their own auto assignment', function () 
     $this->assertDatabaseMissing('notifications', ['user_id' => $user->id, 'type' => Notification::TYPE_ASSIGNED]);
 });
 
-test('a People column without auto assign stays empty on new items', function () {
+test('only the first People column gets the creator, other People columns without auto assign stay empty', function () {
     $user = User::factory()->create();
     [$board, $view, $group] = createPeopleAutoAssignTestBoard();
     addBoardMembers($board, $user);
-    $column = createReporterColumn($board, $view, false);
+    $first = createReporterColumn($board, $view, false);
+    $first->update(['position' => 0]);
+    $second = createReporterColumn($board, $view, false);
+    $second->update(['position' => 1]);
 
     $response = $this->actingAs($user, 'api')->postJson("/api/boards/{$board->id}/items", ['name' => 'Task', 'group_id' => $group->id]);
 
-    $response->assertCreated();
-    $this->assertDatabaseMissing('board_item_values', ['item_id' => $response->json('item.id'), 'column_id' => $column->id]);
+    $response->assertCreated()->assertJsonPath("item.values.{$first->id}", [(string) $user->id]);
+    $this->assertDatabaseMissing('board_item_values', ['item_id' => $response->json('item.id'), 'column_id' => $second->id]);
 });
 
 test('the setting is saved on a People column', function () {

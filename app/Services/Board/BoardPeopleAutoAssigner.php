@@ -75,6 +75,58 @@ class BoardPeopleAutoAssigner
     }
 
     /**
+     * Assigns a new item to the person who created it (monday.com parity, asked
+     * for by the client): the creator lands in the first People column of the
+     * item's tab, so a task made on a board filtered to "assigned to me" never
+     * disappears. A Reporter column (auto assign creator) is skipped when picking
+     * that column, it already holds the creator on its own.
+     *
+     * Only root items get it (subitems keep their own columns empty), and only
+     * when that column is still empty: people the request sent along, or that
+     * an earlier step filled in, are never replaced. No notification is sent
+     * (assigning yourself never notifies). Returns the column it filled, or null.
+     */
+    public function assignCreatorToFirstPeopleColumn(BoardItem $board_item): ?BoardColumn
+    {
+        if ($board_item->parent_id !== null || $board_item->created_by_id === null) {
+            return null;
+        }
+
+        $board_view_id = $board_item->group?->board_view_id;
+        if ($board_view_id === null) {
+            return null;
+        }
+
+        $column = BoardColumn::where('board_view_id', $board_view_id)
+            ->where('scope', BoardColumn::SCOPE_ITEM)
+            ->where('type', BoardColumn::TYPE_PEOPLE)
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get(['id', 'type', 'config', 'position'])
+            ->first(fn (BoardColumn $candidate) => ! $candidate->autoAssignsCreator());
+        if ($column === null) {
+            return null;
+        }
+
+        $board = $board_item->board;
+        if ($board === null || ! BoardMembers::includes($board, $board_item->created_by_id)) {
+            return null;
+        }
+
+        $current = BoardItemValue::where('item_id', $board_item->id)->where('column_id', $column->id)->first();
+        if ($current !== null && ! self::isEmptyValue($current->value)) {
+            return null;
+        }
+
+        BoardItemValue::updateOrCreate(
+            ['item_id' => $board_item->id, 'column_id' => $column->id],
+            ['value' => self::valueFor($board_item->created_by_id)],
+        );
+
+        return $column;
+    }
+
+    /**
      * The tab's People columns of `$scope` that assign each new item's creator.
      *
      * @return Collection<int, BoardColumn>

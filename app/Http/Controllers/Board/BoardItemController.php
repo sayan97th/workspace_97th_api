@@ -30,6 +30,7 @@ use App\Services\Board\BoardItemCommentCounter;
 use App\Services\Board\BoardItemFilterService;
 use App\Services\Board\BoardItemScopeConversionService;
 use App\Services\Board\BoardItemValueService;
+use App\Services\Board\BoardPeopleAutoAssigner;
 use App\Services\Board\BoardViewResolver;
 use App\Services\Board\ColumnPermissionService;
 use App\Services\Board\MirrorColumnResolver;
@@ -57,6 +58,7 @@ class BoardItemController extends Controller
         private readonly ColumnPermissionService $column_permissions,
         private readonly BoardItemActivityService $activity_service,
         private readonly BoardActivityLogger $activity_logger,
+        private readonly BoardPeopleAutoAssigner $people_auto_assigner,
     ) {}
 
     /**
@@ -326,6 +328,10 @@ class BoardItemController extends Controller
         );
 
         $this->automation_service->handleItemCreated($board_item, $request->user());
+
+        // Last, so the people the request sent (a pick, or the board's filters) and the people an
+        // "item created" automation assigned (a round robin, a fixed owner) are never replaced.
+        $this->people_auto_assigner->assignCreatorToFirstPeopleColumn($board_item);
 
         return response()->json([
             'message' => 'Item created successfully.',
