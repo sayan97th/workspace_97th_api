@@ -832,6 +832,11 @@ class BoardItemFilterEvaluator
         $toDay = fn ($entry) => is_string($entry) && preg_match('/^\d{4}-\d{2}-\d{2}/', $entry) === 1 ? substr($entry, 0, 10) : null;
 
         if ($column->type === BoardColumn::TYPE_TIMELINE) {
+            // The table's Timeline cell stores "start..end", imports and automations store an array.
+            if (is_string($value) && str_contains($value, '..')) {
+                [$start_text, $end_text] = explode('..', $value, 2);
+                $value = ['start' => $start_text, 'end' => $end_text];
+            }
             if (! is_array($value)) {
                 return null;
             }

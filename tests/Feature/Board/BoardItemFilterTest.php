@@ -218,3 +218,21 @@ test('a plain duplicate of a locked view is still rejected', function () {
         ->postJson("/api/boards/{$board->id}/views/{$view->id}/duplicate")
         ->assertStatus(423);
 });
+
+test('a timeline rule reads both the table\'s "start..end" string and the object form', function () {
+    [$board, $group, $user] = createFilterTestBoard();
+    $timeline = BoardColumn::factory()->create(['board_id' => $board->id, 'type' => BoardColumn::TYPE_TIMELINE]);
+    // The Timeline cell saves "start..end", imports and automations save an object.
+    $from_table = createFilterTestItem($board, $group, 'From the table', [$timeline->id => '2026-09-22..2026-09-25']);
+    $from_import = createFilterTestItem($board, $group, 'From an import', [$timeline->id => ['start' => '2026-09-23', 'end' => '2026-09-23']]);
+    $later = createFilterTestItem($board, $group, 'Later', [$timeline->id => '2026-10-05..2026-10-09']);
+    $empty = createFilterTestItem($board, $group, 'No dates');
+
+    $this_week = ['column_id' => (string) $timeline->id, 'condition' => 'is', 'value' => 'this_week'];
+    expect(filteredItemIds($this, $board, $user, ['advanced_filter_rows' => [$this_week]]))->toEqualCanonicalizing([$from_table->id, $from_import->id]);
+
+    $empty_rule = ['column_id' => (string) $timeline->id, 'condition' => 'is_empty', 'value' => ''];
+    expect(filteredItemIds($this, $board, $user, ['advanced_filter_rows' => [$empty_rule]]))->toBe([$empty->id]);
+
+    expect($later->id)->not->toBeIn(filteredItemIds($this, $board, $user, ['advanced_filter_rows' => [$this_week]]));
+});
