@@ -21,6 +21,11 @@ use Illuminate\Support\Collection;
  * when unset or stale (a since-deleted column/tab), so this never errors on
  * a half-configured or since-edited chart; it just resolves the same
  * defaults a brand-new chart tab would use.
+ *
+ * A version 2 config ({@see BoardChartConfigService}) adds several Y axis series (Estimate next
+ * to Actual), the tab's saved filter (applied before anything is added up) and "Show empty
+ * values". Items with no value on the X axis never make a "No value" category unless that
+ * option is on, and an empty number never counts as a value in any series.
  */
 class ChartDataService
 {
@@ -42,9 +47,14 @@ class ChartDataService
     /**
      * @return array<string, mixed>
      */
-    public function build(WorkspaceNavigationItem $board, BoardView $chart_view): array
+    public function build(WorkspaceNavigationItem $board, BoardView $chart_view, ?int $current_user_id = null): array
     {
         $config = $chart_view->chart_config ?? [];
+        $widget = BoardChartConfigService::widgetSettings($config);
+        if ($widget !== null) {
+            // Version 2 reads the board's Main table, like the widget engine the tab runs on.
+            $config = [...$config, 'source_view_id' => null, 'chart_type' => $widget['chart_type'] ?? ($config['chart_type'] ?? null), 'date_bucket' => $widget['date_bucket'] ?? null];
+        }
         $source_view = $this->resolveSourceView($board, $config['source_view_id'] ?? null);
 
         if ($source_view === null) {
@@ -57,13 +67,26 @@ class ChartDataService
         $group_by_columns = $this->groupByColumnOptions($source_view);
         $value_columns = $this->valueColumnOptions($source_view);
 
-        $group_by_column_id = $this->resolveGroupByColumnId($config['group_by_column_id'] ?? null, $group_by_columns);
-        $split_by_column_id = $this->resolveSplitByColumnId($config['split_by_column_id'] ?? null, $columns_by_id, $group_by_column_id);
-        $aggregate_fn = $this->resolveAggregateFn($config['aggregate_fn'] ?? null);
-        $value_column_id = $this->resolveValueColumnId($config['value_column_id'] ?? null, $columns_by_id, $aggregate_fn);
-        if ($value_column_id === null && $aggregate_fn !== 'count') {
-            // No number column to sum/average on this board — fall back to counting items instead of charting all-zero bars.
-            $aggregate_fn = 'count';
+        if ($widget !== null) {
+            $measures = BoardChartConfigService::measures($widget, $source_view->columns);
+            $group_by_column_id = $this->resolveGroupByColumnId($this->widgetDimension($widget['x_axis'] ?? null, $source_view), $group_by_columns);
+            $split_by_column_id = count($measures) > 1
+                ? null
+                : $this->resolveSplitByColumnId($this->widgetDimension($widget['split_by'] ?? null, $source_view), $columns_by_id, $group_by_column_id);
+            $aggregate_fn = $measures[0]['aggregate_fn'];
+            $value_column_id = $measures[0]['value_column_id'];
+            $show_empty_values = (bool) ($widget['show_empty_values'] ?? false);
+        } else {
+            $group_by_column_id = $this->resolveGroupByColumnId($config['group_by_column_id'] ?? null, $group_by_columns);
+            $split_by_column_id = $this->resolveSplitByColumnId($config['split_by_column_id'] ?? null, $columns_by_id, $group_by_column_id);
+            $aggregate_fn = $this->resolveAggregateFn($config['aggregate_fn'] ?? null);
+            $value_column_id = $this->resolveValueColumnId($config['value_column_id'] ?? null, $columns_by_id, $aggregate_fn);
+            if ($value_column_id === null && $aggregate_fn !== 'count') {
+                // No number column to sum/average on this board, fall back to counting items instead of charting all-zero bars.
+                $aggregate_fn = 'count';
+            }
+            $measures = [['aggregate_fn' => $aggregate_fn, 'value_column_id' => $value_column_id, 'label' => null, 'color' => null]];
+            $show_empty_values = false;
         }
         $date_bucket = $this->resolveDateBucket($config['date_bucket'] ?? null);
         $chart_type = $this->resolveChartType($config['chart_type'] ?? null);
@@ -79,6 +102,10 @@ class ChartDataService
         ];
 
         $items = $source_view->groups->flatMap(fn (BoardGroup $group) => $group->items);
+        if ($widget !== null && is_array($config['filter'] ?? null)) {
+            // Filters narrow the items first: "Due is This week" never adds up last month's hours.
+            $items = BoardChartConfigService::filterItems($items, $source_view->columns, $config['filter'], $board->id, $current_user_id);
+        }
 
         if ($items->isEmpty()) {
             return $this->emptyResult($board, $config, $group_by_columns, $value_columns, $resolved_config);
@@ -90,9 +117,9 @@ class ChartDataService
             $source_view->groups,
             $group_by_column_id,
             $split_by_column_id,
-            $aggregate_fn,
-            $value_column_id,
+            $measures,
             $date_bucket,
+            $show_empty_values,
         );
 
         return [
@@ -233,6 +260,21 @@ class ChartDataService
         return in_array($configured, ['count', 'sum', 'average'], true) ? $configured : 'count';
     }
 
+    /** A widget X axis or split key (`__group__` or `type:label`) as this service's column id. */
+    private function widgetDimension(?string $key, BoardView $source_view): ?string
+    {
+        if ($key === null || $key === '') {
+            return null;
+        }
+        if ($key === self::GROUP_SENTINEL || $key === '__board__') {
+            return self::GROUP_SENTINEL;
+        }
+
+        $column = BoardChartConfigService::columnForKey($source_view->columns, $key, self::CHARTABLE_GROUP_TYPES);
+
+        return $column ? (string) $column->id : null;
+    }
+
     private function resolveValueColumnId(?string $configured, Collection $columns_by_id, string $aggregate_fn): ?string
     {
         if ($aggregate_fn === 'count') {
@@ -260,9 +302,13 @@ class ChartDataService
     }
 
     /**
+     * Buckets items on the group dimension, then adds up each measure (a Y axis series) per
+     * bucket on its own: an item with an empty Actual still counts toward its Estimate.
+     *
      * @param  Collection<int, BoardItem>  $items
      * @param  Collection<int, BoardColumn>  $columns_by_id
      * @param  Collection<int, BoardGroup>  $groups
+     * @param  array<int, array{aggregate_fn: string, value_column_id: string|null, label: string|null, color: string|null}>  $measures
      * @return array{0: array<int, array<string, string>>, 1: array<int, array<string, mixed>>, 2: float}
      */
     private function aggregate(
@@ -271,30 +317,48 @@ class ChartDataService
         Collection $groups,
         string $group_by,
         ?string $split_by,
-        string $aggregate_fn,
-        ?string $value_column_id,
+        array $measures,
         string $date_bucket,
+        bool $show_empty_values = false,
     ): array {
         $groups_by_id = $groups->keyBy('id');
         $people_names = $this->peopleNames($items, $columns_by_id);
 
-        /** @var array<string, array<string, array{sum: float, value_count: int, item_count: int}>> $matrix */
+        /** @var array<string, array<string, array{item_count: int, values: array<int, array<int, float>>}>> $matrix */
         $matrix = [];
         $group_order = [];
         $split_order = [];
+        $charted_values = array_fill(0, count($measures), []);
+        $charted_count = 0;
 
         foreach ($items as $item) {
             $group_keys = $this->bucketKeysForDimension($item, $group_by, $columns_by_id, $date_bucket);
+            if (! $show_empty_values) {
+                $group_keys = array_values(array_filter($group_keys, fn (string $key) => $key !== self::NONE_KEY));
+            }
             // A multi-value split dimension (tags/people) only takes the item's first value, to avoid a
-            // combinatorial group×split explosion — the group dimension still fans out fully.
+            // combinatorial group by split explosion. The group dimension still fans out fully.
             $split_key = $split_by !== null
                 ? ($this->bucketKeysForDimension($item, $split_by, $columns_by_id, $date_bucket)[0] ?? self::NONE_KEY)
                 : '__all__';
+            if ($group_keys === [] || (! $show_empty_values && $split_key === self::NONE_KEY)) {
+                continue;
+            }
 
-            $numeric_value = null;
-            if ($aggregate_fn !== 'count' && $value_column_id !== null) {
-                $raw = $item->values->firstWhere('column_id', (int) $value_column_id)?->value;
-                $numeric_value = is_numeric($raw) ? (float) $raw : null;
+            $item_values = array_map(function (array $measure) use ($item) {
+                if ($measure['aggregate_fn'] === 'count' || $measure['value_column_id'] === null) {
+                    return null;
+                }
+                $raw = $item->values->firstWhere('column_id', (int) $measure['value_column_id'])?->value;
+
+                return is_numeric($raw) ? (float) $raw : null;
+            }, $measures);
+
+            $charted_count++;
+            foreach ($item_values as $index => $value) {
+                if ($value !== null) {
+                    $charted_values[$index][] = $value;
+                }
             }
 
             foreach ($group_keys as $group_key) {
@@ -303,16 +367,17 @@ class ChartDataService
                     $group_order[] = $group_key;
                 }
                 if (! isset($matrix[$group_key][$split_key])) {
-                    $matrix[$group_key][$split_key] = ['sum' => 0.0, 'value_count' => 0, 'item_count' => 0];
+                    $matrix[$group_key][$split_key] = ['item_count' => 0, 'values' => array_fill(0, count($measures), [])];
                     if (! in_array($split_key, $split_order, true)) {
                         $split_order[] = $split_key;
                     }
                 }
 
                 $matrix[$group_key][$split_key]['item_count']++;
-                if ($numeric_value !== null) {
-                    $matrix[$group_key][$split_key]['sum'] += $numeric_value;
-                    $matrix[$group_key][$split_key]['value_count']++;
+                foreach ($item_values as $index => $value) {
+                    if ($value !== null) {
+                        $matrix[$group_key][$split_key]['values'][$index][] = $value;
+                    }
                 }
             }
         }
@@ -328,41 +393,67 @@ class ChartDataService
             $group_order,
         );
 
-        $series = [];
-        $running_total = 0.0;
-        $running_value_count = 0;
-
-        foreach ($split_order as $split_key) {
-            $data = [];
-            foreach ($group_order as $group_key) {
-                $cell = $matrix[$group_key][$split_key] ?? ['sum' => 0.0, 'value_count' => 0, 'item_count' => 0];
-                $value = match ($aggregate_fn) {
-                    'sum' => round($cell['sum'], 2),
-                    'average' => $cell['value_count'] > 0 ? round($cell['sum'] / $cell['value_count'], 2) : 0,
-                    default => $cell['item_count'],
-                };
-                $data[] = $value;
-                $running_total += $aggregate_fn === 'sum' || $aggregate_fn === 'average' ? $cell['sum'] : $cell['item_count'];
-                $running_value_count += $cell['value_count'];
+        $cellValue = function (?array $cell, int $index) use ($measures): ?float {
+            $aggregate_fn = $measures[$index]['aggregate_fn'];
+            if ($aggregate_fn === 'count') {
+                return (float) ($cell['item_count'] ?? 0);
             }
+            $values = $cell['values'][$index] ?? [];
 
-            $split_label_color = $split_by !== null
-                ? $this->bucketLabelColor($split_key, $split_by, $columns_by_id, $groups_by_id, $people_names, $date_bucket)
-                : ['label' => $this->aggregateSeriesLabel($aggregate_fn, $value_column_id, $columns_by_id), 'color' => null];
+            // No number at all is no measurement: the bar is left out rather than drawn as zero.
+            return $values === [] ? null : round($this->aggregateValues($values, $aggregate_fn), 2);
+        };
 
-            $series[] = [
-                'key' => $split_key,
-                'name' => $split_label_color['label'],
-                'color' => $split_label_color['color'],
-                'data' => $data,
-            ];
+        $series = [];
+        if ($split_by !== null) {
+            foreach ($split_order as $split_key) {
+                $split_label_color = $this->bucketLabelColor($split_key, $split_by, $columns_by_id, $groups_by_id, $people_names, $date_bucket);
+                $series[] = [
+                    'key' => $split_key,
+                    'name' => $split_label_color['label'],
+                    'color' => $split_label_color['color'],
+                    'data' => array_map(fn (string $group_key) => $cellValue($matrix[$group_key][$split_key] ?? null, 0), $group_order),
+                ];
+            }
+        } else {
+            foreach ($measures as $index => $measure) {
+                $series[] = [
+                    'key' => count($measures) > 1 ? 'measure_'.$index : '__all__',
+                    'name' => $measure['label'] ?? $this->aggregateSeriesLabel($measure['aggregate_fn'], $measure['value_column_id'], $columns_by_id, count($measures) > 1),
+                    'color' => $measure['color'],
+                    'data' => array_map(fn (string $group_key) => $cellValue($matrix[$group_key]['__all__'] ?? null, $index), $group_order),
+                ];
+            }
         }
 
-        $total = $aggregate_fn === 'average' && $running_value_count > 0
-            ? round($running_total / $running_value_count, 2)
-            : round($running_total, 2);
+        $first = $measures[0];
+        $total = $first['aggregate_fn'] === 'count'
+            ? (float) $charted_count
+            : ($charted_values[0] === [] ? 0.0 : round($this->aggregateValues($charted_values[0], $first['aggregate_fn']), 2));
 
         return [$categories, $series, $total];
+    }
+
+    /**
+     * @param  array<int, float>  $values
+     */
+    private function aggregateValues(array $values, string $aggregate_fn): float
+    {
+        switch ($aggregate_fn) {
+            case 'average':
+                return array_sum($values) / count($values);
+            case 'median':
+                sort($values);
+                $middle = intdiv(count($values), 2);
+
+                return count($values) % 2 ? $values[$middle] : ($values[$middle - 1] + $values[$middle]) / 2;
+            case 'min':
+                return min($values);
+            case 'max':
+                return max($values);
+            default:
+                return array_sum($values);
+        }
     }
 
     /**
@@ -469,13 +560,20 @@ class ChartDataService
         ];
     }
 
-    private function aggregateSeriesLabel(string $aggregate_fn, ?string $value_column_id, Collection $columns_by_id): string
+    private function aggregateSeriesLabel(string $aggregate_fn, ?string $value_column_id, Collection $columns_by_id, bool $short = false): string
     {
         $value_column_label = $value_column_id !== null ? $columns_by_id->get((int) $value_column_id)?->label : null;
+        if ($short) {
+            // Several series side by side are named by their column, like monday's legend.
+            return $aggregate_fn === 'count' ? 'Count' : ($value_column_label ?? 'Value');
+        }
 
         return match ($aggregate_fn) {
             'sum' => 'Sum of '.($value_column_label ?? 'value'),
             'average' => 'Average of '.($value_column_label ?? 'value'),
+            'median' => 'Median of '.($value_column_label ?? 'value'),
+            'min' => 'Min of '.($value_column_label ?? 'value'),
+            'max' => 'Max of '.($value_column_label ?? 'value'),
             default => 'Count of items',
         };
     }

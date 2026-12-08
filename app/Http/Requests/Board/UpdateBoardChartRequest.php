@@ -1,0 +1,64 @@
+<?php
+
+namespace App\Http\Requests\Board;
+
+use App\Http\Controllers\Board\BoardChartViewController;
+use App\Services\Board\BoardChartConfigService;
+use App\Services\Dashboard\DashboardBoardService;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+
+/**
+ * Saves a Chart tab's settings (the same shape as a dashboard Chart widget's settings) and its
+ * filter (text, people and this board's Quick and Advanced filters), see
+ * {@see BoardChartViewController::update()}.
+ */
+class UpdateBoardChartRequest extends FormRequest
+{
+    /**
+     * @return array<string, ValidationRule|array<mixed>|string>
+     */
+    public function rules(): array
+    {
+        $aggregates = BoardChartConfigService::AGGREGATES;
+
+        return [
+            'settings' => ['required', 'array'],
+            'settings.chart_type' => ['sometimes', 'nullable', 'string', Rule::in(BoardChartConfigService::CHART_TYPES)],
+            'settings.x_axis' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'settings.split_by' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'settings.aggregate' => ['sometimes', 'nullable', 'string', Rule::in($aggregates)],
+            'settings.value_column' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'settings.date_bucket' => ['sometimes', 'nullable', 'string', Rule::in(['day', 'week', 'month'])],
+            'settings.show_labels' => ['sometimes', 'boolean'],
+            'settings.show_empty_values' => ['sometimes', 'boolean'],
+            'settings.sort_by' => ['sometimes', 'nullable', 'string', Rule::in(['default', 'x_asc', 'x_desc', 'y_asc', 'y_desc'])],
+            'settings.y_axis_mode' => ['sometimes', 'nullable', 'string', Rule::in(['all_at_once', 'one_by_one'])],
+            'settings.y_columns' => ['sometimes', 'nullable', 'array', 'max:'.BoardChartConfigService::MAX_SERIES],
+            'settings.y_columns.*.column' => ['required', 'string', 'max:255'],
+            'settings.y_columns.*.aggregate' => ['required', 'string', Rule::in($aggregates)],
+            'settings.y_columns.*.label' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'settings.y_columns.*.color' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+
+            'filter' => ['sometimes', 'array'],
+            'filter.search_query' => ['nullable', 'string', 'max:255'],
+            'filter.person_ids' => ['nullable', 'array', 'max:'.DashboardBoardService::MAX_FILTER_PEOPLE],
+            'filter.person_ids.*' => ['string', 'max:64'],
+            'filter.board_filters' => ['nullable', 'array', 'max:'.DashboardBoardService::MAX_CONNECTED_BOARDS],
+            'filter.board_filters.*' => ['array'],
+            'filter.board_filters.*.quick_filter_selections' => ['nullable', 'array', 'max:60'],
+            'filter.board_filters.*.quick_filter_selections.*' => ['array', 'max:200'],
+            'filter.board_filters.*.quick_filter_selections.*.*' => ['string', 'max:64'],
+            'filter.board_filters.*.advanced_filter_rows' => ['nullable', 'array', 'max:'.DashboardBoardService::MAX_FILTER_RULES],
+            'filter.board_filters.*.advanced_filter_rows.*.id' => ['nullable', 'string', 'max:64'],
+            'filter.board_filters.*.advanced_filter_rows.*.column_id' => ['nullable', 'string', 'max:64'],
+            'filter.board_filters.*.advanced_filter_rows.*.condition' => ['nullable', 'string', 'max:32'],
+            'filter.board_filters.*.advanced_filter_rows.*.value' => ['nullable', 'string', 'max:255'],
+            'filter.board_filters.*.advanced_filter_rows.*.values' => ['nullable', 'array', 'max:200'],
+            'filter.board_filters.*.advanced_filter_rows.*.values.*' => ['string', 'max:64'],
+            'filter.board_filters.*.advanced_filter_rows.*.is_disabled' => ['nullable', 'boolean'],
+            'filter.board_filters.*.advanced_filter_operator' => ['nullable', 'in:and,or'],
+        ];
+    }
+}

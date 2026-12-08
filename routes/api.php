@@ -41,6 +41,7 @@ use App\Http\Controllers\Board\AccountAutomationTemplateController;
 use App\Http\Controllers\Board\BoardActivityLogController;
 use App\Http\Controllers\Board\BoardAutomationController;
 use App\Http\Controllers\Board\BoardAutomationManageController;
+use App\Http\Controllers\Board\BoardChartViewController;
 use App\Http\Controllers\Board\BoardColumnConnectController;
 use App\Http\Controllers\Board\BoardColumnController;
 use App\Http\Controllers\Board\BoardCommentController;
@@ -821,6 +822,10 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
             Route::delete('{board_view}', [BoardViewController::class, 'destroy']);
             Route::post('{board_view}/duplicate', [BoardViewController::class, 'duplicate']);
             Route::get('{board_view}/chart-data', [BoardViewController::class, 'chartData']);
+            // A Chart tab on the dashboard widget engine: settings, saved filter and the board data it reads.
+            Route::get('{board_view}/chart', [BoardChartViewController::class, 'show']);
+            Route::put('{board_view}/chart', [BoardChartViewController::class, 'update']);
+            Route::get('{board_view}/chart/widget-data', [BoardChartViewController::class, 'data'])->middleware('throttle:120,1');
             Route::post('{board_view}/pin', [BoardViewController::class, 'togglePin']);
             Route::post('{board_view}/lock', [BoardViewController::class, 'toggleLock']);
 

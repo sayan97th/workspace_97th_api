@@ -224,7 +224,7 @@ class BoardViewController extends Controller
     {
         $this->ensureViewBelongsToBoard($item, $board_view);
 
-        return response()->json((new ChartDataService)->build($item, $board_view));
+        return response()->json((new ChartDataService)->build($item, $board_view, $request->user()?->id));
     }
 
     /**
