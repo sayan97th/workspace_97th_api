@@ -144,7 +144,10 @@ test('comment counts returns every item count and the items where the viewer is 
         ->assertOk()
         ->json('data');
 
-    expect($data['counts'])->toBe([(string) $item->id => 2, (string) $other->id => 1])
+    $expected_counts = [$item->id => 2, $other->id => 1];
+    ksort($expected_counts);
+
+    expect($data['counts'])->toBe($expected_counts)
         ->and($data['counts'])->not->toHaveKey((string) $empty->id)
         ->and($data['mentioned_item_ids'])->toBe([$item->id])
         ->and($data['changed_at'])->toBeInt();

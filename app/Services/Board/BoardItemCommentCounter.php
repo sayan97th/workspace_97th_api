@@ -78,7 +78,8 @@ class BoardItemCommentCounter
     /**
      * Every item of the board that has published updates, with its count, plus the ids of the
      * items where `$viewer_id` is tagged. Items left out have no updates. Archived items are
-     * included on purpose, the client simply ignores ids it has not loaded.
+     * included on purpose, the client simply ignores ids it has not loaded. Both lists are ordered
+     * by item id so the response is deterministic.
      *
      * @return array{counts: array<string, int>, mentioned_item_ids: array<int, int>, changed_at: int}
      */
@@ -92,6 +93,7 @@ class BoardItemCommentCounter
             ->whereIn('item_id', $item_ids)
             ->groupBy('item_id')
             ->selectRaw('item_id, COUNT(*) as aggregate')
+            ->orderBy('item_id')
             ->pluck('aggregate', 'item_id')
             ->mapWithKeys(fn ($count, $item_id) => [(string) $item_id => (int) $count])
             ->all();
@@ -101,6 +103,7 @@ class BoardItemCommentCounter
             ->whereIn('item_id', $item_ids)
             ->whereHas('mentions', fn ($mentions) => $mentions->where('user_id', $viewer_id))
             ->distinct()
+            ->orderBy('item_id')
             ->pluck('item_id')
             ->map(fn ($item_id) => (int) $item_id)
             ->values()
