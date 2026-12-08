@@ -60,14 +60,17 @@ class BoardExportService
 
         $all_columns = $this->columns($view, BoardColumn::SCOPE_ITEM, true);
         $visible_columns = $this->columns($view, BoardColumn::SCOPE_ITEM, false);
+        $all_subitem_columns = $this->columns($view, BoardColumn::SCOPE_SUBITEM, true);
+        $visible_subitem_columns = $this->columns($view, BoardColumn::SCOPE_SUBITEM, false);
 
         return [
             'groups' => $group_ids->count(),
             'items' => $item_query()->whereNull('parent_id')->count(),
             'subitems' => $item_query()->whereNotNull('parent_id')->whereIn('parent_id', $item_query()->whereNull('parent_id')->select('id'))->count(),
             'columns' => $all_columns->count(),
-            'subitem_columns' => $this->columns($view, BoardColumn::SCOPE_SUBITEM, true)->count(),
-            'hidden_columns' => $all_columns->count() - $visible_columns->count(),
+            'subitem_columns' => $all_subitem_columns->count(),
+            // Item and subitem columns hidden in this tab (the Hide panel keeps both in one list).
+            'hidden_columns' => ($all_columns->count() - $visible_columns->count()) + ($all_subitem_columns->count() - $visible_subitem_columns->count()),
         ];
     }
 
