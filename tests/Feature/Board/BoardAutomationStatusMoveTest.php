@@ -5,6 +5,7 @@ use App\Jobs\Automations\ContinueDelayedAutomationRunJob;
 use App\Models\BoardAutomation;
 use App\Models\BoardAutomationDelayedRun;
 use App\Models\BoardAutomationRunLog;
+use App\Models\BoardAutomationSetting;
 use App\Models\BoardColumn;
 use App\Models\BoardGroup;
 use App\Models\BoardItem;
@@ -241,4 +242,355 @@ test('the move broadcast from the queue is marked detached, so the board applies
         && $event->actor_id === $actor->id
         && in_array($item->id, $event->item_ids, true)
         && collect($event->runs)->contains('action_type', 'move_to_group'));
+});
+
+// ── Timing and the queue ─────────────────────────────────────────────────────
+
+test('the wait history line says the item waits, and the move is logged once it lands', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $rule = statusMoveRule($setup, 'done', 'Completed', 5);
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Logged', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done')
+        ->assertJsonPath('automation_effects.scheduled.0.run_at', Carbon::now()->addSeconds(5)->toIso8601String())
+        ->assertJsonPath('automation_effects.scheduled.0.target_group_color', $setup['groups']['Completed']->accent_color);
+
+    $logs = fn () => BoardAutomationRunLog::where('automation_id', $rule->id)->orderBy('id')->get(['action_type', 'status', 'message']);
+    expect($logs()->toArray())->toBe([['action_type' => 'wait', 'status' => 'success', 'message' => 'Waiting 5 seconds, then the next actions run.']]);
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(4));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+
+    Carbon::setTestNow(Carbon::now()->addSecond());
+    statusMoveContinueDue();
+    expect($logs()->last()->toArray())->toBe(['action_type' => 'move_to_group', 'status' => 'success', 'message' => 'Moved the item to "Completed".']);
+});
+
+test('the scheduler still moves the item when the queued job never ran', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Queue down', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    Carbon::setTestNow(Carbon::now()->addMinute());
+
+    expect(app(BoardAutomationService::class)->runDelayedRuns())->toBe(1);
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Completed']->id);
+    // The late job finds the run already claimed.
+    expect(app(BoardAutomationService::class)->continueDelayedRunById(BoardAutomationDelayedRun::sole()->id))->toBeFalse();
+});
+
+test('the queued job continues a due run and ignores a cancelled one', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    statusMoveRule($setup, 'working', 'In Progress');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Job', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'working');
+    [$cancelled, $pending] = BoardAutomationDelayedRun::orderBy('id')->get()->all();
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    (new ContinueDelayedAutomationRunJob($cancelled->id))->handle(app(BoardAutomationService::class));
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+
+    (new ContinueDelayedAutomationRunJob($pending->id))->handle(app(BoardAutomationService::class));
+    expect($item->fresh()->group_id)->toBe($setup['groups']['In Progress']->id);
+});
+
+test('only waits of fifteen minutes or less are queued, and only waits in seconds show on the row', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Long waits', 'position' => 0]);
+    $rule = fn (string $value, int $amount, string $unit) => BoardAutomation::create([
+        'board_id' => $setup['board']->id, 'board_view_id' => $setup['view']->id, 'is_enabled' => true,
+        'trigger_type' => BoardAutomation::TRIGGER_STATUS_CHANGED, 'trigger_column_id' => $setup['status']->id, 'trigger_value' => $value,
+        'action_type' => 'wait', 'action_params' => ['amount' => $amount, 'unit' => $unit],
+        'actions' => [
+            ['type' => 'wait', 'params' => ['amount' => $amount, 'unit' => $unit, 'recheck_trigger' => true]],
+            ['type' => 'move_to_group', 'params' => ['target_group_id' => $setup['groups']['Completed']->id]],
+        ],
+    ]);
+    $rule('working', 10, 'minutes');
+    $rule('done', 2, 'hours');
+
+    $effects = statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'working')->json('automation_effects');
+    expect($effects['scheduled'] ?? [])->toBe([]);
+    Queue::assertPushed(ContinueDelayedAutomationRunJob::class, 1);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    Queue::assertPushed(ContinueDelayedAutomationRunJob::class, 1);
+    expect(BoardAutomationDelayedRun::where('status', 'pending')->sole()->run_at->toDateTimeString())->toBe('2026-12-08 12:00:00');
+});
+
+test('a paused board keeps the move waiting until it is resumed', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Paused', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    $setting = BoardAutomationSetting::create(['board_id' => $setup['board']->id, 'paused_at' => now()]);
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+    expect(BoardAutomationDelayedRun::sole()->status)->toBe(BoardAutomationDelayedRun::STATUS_PENDING);
+
+    $setting->update(['paused_at' => null]);
+    expect(app(BoardAutomationService::class)->runDelayedRuns())->toBe(1);
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Completed']->id);
+});
+
+// ── Revalidation and cancellation ────────────────────────────────────────────
+
+test('clearing the status cancels the pending move', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Cleared', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], null);
+
+    expect(BoardAutomationDelayedRun::sole()->status)->toBe(BoardAutomationDelayedRun::STATUS_CANCELLED);
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+});
+
+test('a change on one item never cancels the move of another item', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    $first = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'First', 'position' => 0]);
+    $second = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Second', 'position' => 1]);
+
+    statusMoveSet($actor, $setup['board'], $first, $setup['status'], 'done');
+    statusMoveSet($actor, $setup['board'], $second, $setup['status'], 'done');
+    statusMoveSet($actor, $setup['board'], $second, $setup['status'], 'working');
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+
+    expect($first->fresh()->group_id)->toBe($setup['groups']['Completed']->id);
+    expect($second->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+});
+
+test('another column changing never cancels the pending move', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    $notes = BoardColumn::factory()->create(['board_id' => $setup['board']->id, 'board_view_id' => $setup['view']->id, 'type' => BoardColumn::TYPE_TEXT, 'label' => 'Notes', 'scope' => BoardColumn::SCOPE_ITEM]);
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Noted', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    statusMoveSet($actor, $setup['board'], $item, $notes, 'Ready to ship');
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Completed']->id);
+    expect(BoardItemValue::where('item_id', $item->id)->where('column_id', $notes->id)->value('value'))->toBe('Ready to ship');
+});
+
+test('"Always continue" moves the item even when the status changed again', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $rule = statusMoveRule($setup, 'done', 'Completed');
+    $rule->update(['actions' => [
+        ['type' => 'wait', 'params' => ['amount' => 3, 'unit' => 'seconds', 'recheck_trigger' => false]],
+        ['type' => 'move_to_group', 'params' => ['target_group_id' => $setup['groups']['Completed']->id]],
+    ]]);
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Always', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'working');
+    expect(BoardAutomationDelayedRun::sole()->status)->toBe(BoardAutomationDelayedRun::STATUS_PENDING);
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Completed']->id);
+});
+
+test('a status rule for any value only moves while the status has not changed', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $rule = statusMoveRule($setup, 'done', 'Review');
+    $rule->update(['trigger_value' => null]);
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Any value', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'working');
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'review');
+    expect(BoardAutomationDelayedRun::orderBy('id')->pluck('status')->all())->toBe(['cancelled', 'pending']);
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Review']->id);
+});
+
+test('the conditions are checked again after the wait when asked to', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $priority = BoardColumn::factory()->create(['board_id' => $setup['board']->id, 'board_view_id' => $setup['view']->id, 'type' => BoardColumn::TYPE_TEXT, 'label' => 'Owner note', 'scope' => BoardColumn::SCOPE_ITEM]);
+    $rule = statusMoveRule($setup, 'done', 'Completed');
+    $rule->update([
+        'conditions' => [['column_id' => (string) $priority->id, 'condition' => 'is_empty', 'value' => '', 'values' => []]],
+        'actions' => [
+            ['type' => 'wait', 'params' => ['amount' => 3, 'unit' => 'seconds', 'recheck_trigger' => true, 'recheck_conditions' => true]],
+            ['type' => 'move_to_group', 'params' => ['target_group_id' => $setup['groups']['Completed']->id]],
+        ],
+    ]);
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Conditional', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    statusMoveSet($actor, $setup['board'], $item, $priority, 'Hold it here');
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+    expect(BoardAutomationDelayedRun::sole()->status)->toBe(BoardAutomationDelayedRun::STATUS_CANCELLED);
+});
+
+test('an item archived or deleted while waiting is never moved', function (string $how) {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Gone', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    $how === 'archived' ? $item->update(['is_archived' => true]) : $item->delete();
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+
+    expect(BoardAutomationDelayedRun::sole()->status)->toBe(BoardAutomationDelayedRun::STATUS_CANCELLED);
+    expect(BoardItem::withTrashed()->find($item->id)->group_id)->toBe($setup['groups']['Backlog']->id);
+})->with(['archived', 'deleted']);
+
+test('a deleted rule takes its waiting runs with it', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $rule = statusMoveRule($setup, 'done', 'Completed');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Rule gone', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    $delayed_id = BoardAutomationDelayedRun::sole()->id;
+    $rule->delete();
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    expect(app(BoardAutomationService::class)->continueDelayedRunById($delayed_id))->toBeFalse();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+});
+
+test('an item already moved by hand to the group is left where it is', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $rule = statusMoveRule($setup, 'done', 'Completed');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Manual', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    $item->update(['group_id' => $setup['groups']['Completed']->id, 'position' => 0]);
+
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+
+    expect($item->fresh()->position)->toBe(0);
+    expect(BoardAutomationRunLog::where('automation_id', $rule->id)->where('action_type', 'move_to_group')->value('message'))->toBe('The item was already in the target group.');
+});
+
+// ── Where the item lands ─────────────────────────────────────────────────────
+
+test('the moved item goes below the items already in the group', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    foreach (['Old one', 'Old two'] as $position => $name) {
+        $setup['board']->items()->create(['group_id' => $setup['groups']['Completed']->id, 'name' => $name, 'position' => $position + 1]);
+    }
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Newcomer', 'position' => 0]);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+
+    expect($item->fresh()->position)->toBe(3);
+});
+
+test('an item moved back keeps every value it had', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    statusMoveRule($setup, 'done', 'Completed');
+    statusMoveRule($setup, 'working', 'In Progress');
+    $notes = BoardColumn::factory()->create(['board_id' => $setup['board']->id, 'board_view_id' => $setup['view']->id, 'type' => BoardColumn::TYPE_TEXT, 'label' => 'Notes', 'scope' => BoardColumn::SCOPE_ITEM]);
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Round trip', 'position' => 0]);
+    statusMoveSet($actor, $setup['board'], $item, $notes, 'Keep me');
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'done');
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Completed']->id);
+
+    statusMoveSet($actor, $setup['board'], $item, $setup['status'], 'working');
+    Carbon::setTestNow(Carbon::now()->addSeconds(3));
+    statusMoveContinueDue();
+
+    expect($item->fresh()->group_id)->toBe($setup['groups']['In Progress']->id);
+    expect(BoardItemValue::where('item_id', $item->id)->where('column_id', $notes->id)->value('value'))->toBe('Keep me');
+    expect(BoardItem::where('name', 'Round trip')->count())->toBe(1);
+});
+
+// ── Test runs and validation ─────────────────────────────────────────────────
+
+test('a test run says it would wait and stores nothing', function () {
+    $setup = statusMoveBoard();
+    $actor = User::factory()->create();
+    $rule = statusMoveRule($setup, 'done', 'Completed');
+    $item = $setup['board']->items()->create(['group_id' => $setup['groups']['Backlog']->id, 'name' => 'Dry', 'position' => 0]);
+
+    $result = app(BoardAutomationService::class)->testRun($rule->fresh(['board', 'creator', 'owner']), $item, $actor);
+
+    expect(json_encode($result))->toContain('Would wait 3 seconds');
+    expect(BoardAutomationDelayedRun::count())->toBe(0);
+    expect($item->fresh()->group_id)->toBe($setup['groups']['Backlog']->id);
+    Queue::assertNothingPushed();
+});
+
+test('the builder rejects broken wait steps', function (array $params, string $error) {
+    $setup = statusMoveBoard();
+    $user = User::factory()->create();
+
+    $this->actingAs($user, 'api')->postJson("/api/boards/{$setup['board']->id}/automations", [
+        'view_id' => $setup['view']->id,
+        'trigger_type' => 'status_changed',
+        'trigger_column_id' => $setup['status']->id,
+        'trigger_value' => 'done',
+        'actions' => [
+            ['type' => 'wait', 'params' => $params],
+            ['type' => 'move_to_group', 'params' => ['target_group_id' => $setup['groups']['Completed']->id]],
+        ],
+    ])->assertStatus(422)->assertJsonValidationErrors([$error]);
+})->with([
+    'zero seconds' => [['amount' => 0, 'unit' => 'seconds'], 'actions.0.params.amount'],
+    'unknown unit' => [['amount' => 3, 'unit' => 'weeks'], 'actions.0.params.unit'],
+    'recheck not a flag' => [['amount' => 3, 'unit' => 'seconds', 'recheck_trigger' => 'maybe'], 'actions.0.params.recheck_trigger'],
+]);
+
+test('the builder accepts a wait of exactly one minute in seconds', function () {
+    $setup = statusMoveBoard();
+    $user = User::factory()->create();
+
+    $this->actingAs($user, 'api')->postJson("/api/boards/{$setup['board']->id}/automations", [
+        'view_id' => $setup['view']->id,
+        'trigger_type' => 'status_changed',
+        'trigger_column_id' => $setup['status']->id,
+        'trigger_value' => 'done',
+        'actions' => [
+            ['type' => 'wait', 'params' => ['amount' => 60, 'unit' => 'seconds', 'recheck_trigger' => true]],
+            ['type' => 'move_to_group', 'params' => ['target_group_id' => $setup['groups']['Completed']->id]],
+        ],
+    ])->assertCreated();
 });
