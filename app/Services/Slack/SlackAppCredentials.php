@@ -398,14 +398,25 @@ class SlackAppCredentials
     /**
      * The app name Slack shows on the app's profile and on the install screen, at most 35 characters.
      */
-    public function manifestAppName(): string
+    public function manifestAppName(?string $app_key = null): string
     {
-        return mb_substr($this->productName(), 0, 35);
+        return mb_substr($this->slackNameFor($app_key), 0, 35);
     }
 
-    public function manifestDescription(): string
+    public function manifestDescription(?string $app_key = null): string
     {
-        return "Notifications and automation messages from {$this->productName()}.";
+        return "Notifications and automation messages from {$this->slackNameFor($app_key)}.";
+    }
+
+    /**
+     * The name an app should carry inside Slack. The app from the API environment uses
+     * SLACK_APP_NAME when it is set (falling back to APP_NAME), so it can be renamed in Slack
+     * without touching APP_NAME. Saved apps and new apps use the product name, a saved app's
+     * label (for example "Make It Simple") only tells the apps apart on the site.
+     */
+    public function slackNameFor(?string $app_key = null): string
+    {
+        return $app_key === self::ENVIRONMENT_APP_KEY ? $this->environmentAppName() : $this->productName();
     }
 
     /**
@@ -415,9 +426,9 @@ class SlackAppCredentials
      *
      * @return list<string>
      */
-    public function botDisplayNames(): array
+    public function botDisplayNames(?string $app_key = null): array
     {
-        $product_name = mb_substr($this->productName(), 0, 80);
+        $product_name = mb_substr($this->slackNameFor($app_key), 0, 80);
         $slug = mb_substr(Str::slug($product_name, '_') ?: 'blueprint', 0, 80);
 
         return array_values(array_unique([$product_name, $slug]));

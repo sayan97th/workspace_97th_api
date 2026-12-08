@@ -45,7 +45,7 @@ class SlackAppIdentity
         $base = [
             'app_key' => $app_key,
             'app_id' => $app_id,
-            'expected_name' => $this->credentials->productName(),
+            'expected_name' => $this->credentials->slackNameFor($app_key),
             'workspace_name' => $installation?->team_name,
             'app_name' => null,
             'bot_name' => null,
@@ -82,7 +82,7 @@ class SlackAppIdentity
         return [
             ...$base,
             ...$names,
-            'state' => $this->isUpToDate($names) ? 'up_to_date' : 'outdated',
+            'state' => $this->isUpToDate($names, $app_key) ? 'up_to_date' : 'outdated',
         ];
     }
 
@@ -100,10 +100,10 @@ class SlackAppIdentity
     /**
      * @param  array{app_name: string|null, bot_name: string|null, bot_username: string|null}  $names
      */
-    private function isUpToDate(array $names): bool
+    private function isUpToDate(array $names, string $app_key): bool
     {
-        $expected = mb_strtolower($this->credentials->manifestAppName());
-        $bot_names = array_map('mb_strtolower', $this->credentials->botDisplayNames());
+        $expected = mb_strtolower($this->credentials->manifestAppName($app_key));
+        $bot_names = array_map('mb_strtolower', $this->credentials->botDisplayNames($app_key));
 
         return mb_strtolower((string) $names['app_name']) === $expected
             && in_array(mb_strtolower((string) $names['bot_name']), $bot_names, true);

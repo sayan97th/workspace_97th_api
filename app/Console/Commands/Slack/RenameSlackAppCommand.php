@@ -19,7 +19,7 @@ class RenameSlackAppCommand extends Command
         {--app=environment : "environment" or the id of a saved Slack app}
         {--check : Only show how Slack names the app and its bot, change nothing}';
 
-    protected $description = 'Give a Slack app and its bot the product name (APP_NAME) inside Slack';
+    protected $description = 'Give a Slack app and its bot their name inside Slack (SLACK_APP_NAME for the .env app, else APP_NAME)';
 
     public function handle(SlackAppCredentials $credentials, SlackAppIdentity $identity, SlackAppProvisioner $provisioner): int
     {

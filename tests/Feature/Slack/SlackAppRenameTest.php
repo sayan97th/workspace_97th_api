@@ -203,3 +203,18 @@ test('the console command checks and renames the app', function () {
 
     $this->artisan('slack:rename-app', ['--check' => true])->assertSuccessful();
 });
+
+test('the environment app is renamed to slack app name even while app name is still the old one', function () {
+    config(['app.name' => 'Workspace 97th', 'services.slack.app_name' => 'Blueprint']);
+    fakeSlackAppNames('Blueprint', 'Workspace 97th');
+
+    $this->actingAs($this->admin, 'api')->getJson('/api/integrations/slack/app/environment/identity')
+        ->assertJsonPath('expected_name', 'Blueprint')
+        ->assertJsonPath('state', 'outdated');
+
+    $this->actingAs($this->admin, 'api')
+        ->postJson('/api/integrations/slack/app/environment/rename', ['configuration_token' => 'xoxe.xoxp-1-x'])
+        ->assertOk()
+        ->assertJsonPath('identity.bot_name', 'Blueprint')
+        ->assertJsonPath('identity.state', 'up_to_date');
+});

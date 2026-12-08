@@ -28,6 +28,7 @@ class SlackAppProvisioner
     {
         $payload = $this->withBotNameFallback(
             $this->credentials->manifest(),
+            $this->credentials->botDisplayNames(),
             fn (array $manifest) => $this->client->createAppFromManifest($configuration_token, $manifest),
         )['payload'];
 
@@ -44,7 +45,7 @@ class SlackAppProvisioner
     }
 
     /**
-     * Gives an existing app the product name in Slack: the app name, its description and the bot
+     * Gives an existing app its name in Slack ({@see SlackAppCredentials::slackNameFor()}): the app name, its description and the bot
      * name every message is sent with. Everything else in the app's manifest (scopes, URLs,
      * events) is read back from Slack and sent unchanged, so no workspace has to reinstall.
      *
@@ -71,12 +72,13 @@ class SlackAppProvisioner
 
         $manifest['display_information'] = [
             ...(is_array($manifest['display_information'] ?? null) ? $manifest['display_information'] : []),
-            'name' => $this->credentials->manifestAppName(),
-            'description' => $this->credentials->manifestDescription(),
+            'name' => $this->credentials->manifestAppName($app_key),
+            'description' => $this->credentials->manifestDescription($app_key),
         ];
 
         $result = $this->withBotNameFallback(
             $manifest,
+            $this->credentials->botDisplayNames($app_key),
             fn (array $next_manifest) => $this->client->updateAppManifest($configuration_token, $app_id, $next_manifest),
         );
 
@@ -84,7 +86,7 @@ class SlackAppProvisioner
 
         return [
             'app_id' => $app_id,
-            'app_name' => $this->credentials->manifestAppName(),
+            'app_name' => $this->credentials->manifestAppName($app_key),
             'bot_name' => $result['bot_name'],
             'previous_app_name' => is_string($previous_app_name) ? $previous_app_name : null,
             'previous_bot_name' => is_string($previous_bot_name) ? $previous_bot_name : null,
@@ -96,14 +98,14 @@ class SlackAppProvisioner
      * Slack rejects the bot name itself. Any other error is thrown as is.
      *
      * @param  array<string, mixed>  $manifest
+     * @param  list<string>  $bot_names
      * @param  callable(array<string, mixed>): array<string, mixed>  $send
      * @return array{payload: array<string, mixed>, bot_name: string}
      *
      * @throws SlackException
      */
-    private function withBotNameFallback(array $manifest, callable $send): array
+    private function withBotNameFallback(array $manifest, array $bot_names, callable $send): array
     {
-        $bot_names = $this->credentials->botDisplayNames();
         $features = is_array($manifest['features'] ?? null) ? $manifest['features'] : [];
         $bot_user = is_array($features['bot_user'] ?? null) ? $features['bot_user'] : ['always_online' => true];
 
