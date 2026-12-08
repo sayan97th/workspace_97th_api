@@ -278,6 +278,24 @@ class BoardColumn extends Model
     }
 
     /**
+     * A Date column's Deadline mode (monday's "Set as deadline"): the countdown pie, overdue alert
+     * and done check next to each date. A column saved before the setting existed is off.
+     *
+     * @return array{enabled: bool, status_column_id: int|null, done_label_ids: array<int, string>}
+     */
+    public function dateDeadline(): array
+    {
+        $deadline = is_array($this->config['deadline'] ?? null) ? $this->config['deadline'] : [];
+        $status_column_id = $deadline['status_column_id'] ?? null;
+
+        return [
+            'enabled' => $this->type === self::TYPE_DATE && ($deadline['enabled'] ?? false) === true,
+            'status_column_id' => is_numeric($status_column_id) ? (int) $status_column_id : null,
+            'done_label_ids' => array_values(array_map('strval', array_filter((array) ($deadline['done_label_ids'] ?? []), 'is_scalar'))),
+        ];
+    }
+
+    /**
      * Whether a People column assigns each new item's creator (the column
      * gallery's "Reporter"). A column saved before the setting existed is off.
      */

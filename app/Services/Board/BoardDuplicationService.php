@@ -122,7 +122,7 @@ class BoardDuplicationService
                 $column_copies[] = $column_copy;
             }
 
-            $this->remapFormulaColumns($column_copies, $column_id_map);
+            $this->remapColumnConfigReferences($column_copies, $column_id_map);
 
             foreach ($source->groups as $group) {
                 $group_copy = $view_copy->groups()->create([
@@ -268,20 +268,43 @@ class BoardDuplicationService
     }
 
     /**
-     * A formula column names the columns it reads by id, so its copy would
-     * still read the source tab's columns. Repoints each one at the freshly
-     * cloned column, both in the expression and in the legacy
-     * `source_column_ids` list.
+     * Some columns name other columns of their tab by id, so their copies would still point at
+     * the source tab's columns. Repoints each one at the freshly cloned column: a formula's
+     * expression and legacy `source_column_ids`, a Date column's `deadline.status_column_id`
+     * and a Progress tracking column's `progress_columns`.
      *
      * @param  array<int, BoardColumn>  $column_copies
      * @param  array<int, int>  $column_id_map  source column id => copy column id
      */
-    private function remapFormulaColumns(array $column_copies, array $column_id_map): void
+    private function remapColumnConfigReferences(array $column_copies, array $column_id_map): void
     {
         foreach ($column_copies as $column_copy) {
             $config = $column_copy->config;
 
-            if ($column_copy->type !== BoardColumn::TYPE_FORMULA || ! is_array($config)) {
+            if (! is_array($config)) {
+                continue;
+            }
+
+            // A Date column's Deadline mode and a Progress tracking column name Status columns of the same tab.
+            if (is_array($config['deadline'] ?? null) && isset($config['deadline']['status_column_id'])) {
+                $config['deadline']['status_column_id'] = $column_id_map[(int) $config['deadline']['status_column_id']] ?? null;
+            }
+
+            if (is_array($config['progress_columns'] ?? null)) {
+                $config['progress_columns'] = array_values(array_filter(array_map(
+                    fn ($entry) => is_array($entry) && isset($column_id_map[(int) ($entry['column_id'] ?? 0)])
+                        ? [...$entry, 'column_id' => $column_id_map[(int) $entry['column_id']]]
+                        : null,
+                    $config['progress_columns'],
+                )));
+            }
+
+            if ($column_copy->type !== BoardColumn::TYPE_FORMULA) {
+                if ($config !== $column_copy->config) {
+                    $column_copy->config = $config;
+                    $column_copy->save();
+                }
+
                 continue;
             }
 

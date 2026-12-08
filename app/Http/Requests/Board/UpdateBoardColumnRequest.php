@@ -12,15 +12,18 @@ use Illuminate\Validation\Rule;
 class UpdateBoardColumnRequest extends FormRequest
 {
     /**
-     * A Progress tracking column keeps the Status columns it tracks in its config, and the
-     * frontend sends the whole config back on every settings save. Entries whose Status
-     * column was deleted since are dropped here, so they never fail an unrelated save.
+     * Some column settings name Status columns of the same table: a Progress tracking column's
+     * `progress_columns` and a Date column's `deadline.status_column_id`. The frontend sends the
+     * whole config back on every settings save, so references to a Status column deleted since
+     * are dropped here, and they never fail an unrelated save.
      */
     protected function prepareForValidation(): void
     {
         $column = $this->route('column');
         $config = $this->input('config');
-        if (! $column instanceof BoardColumn || ! is_array($config) || ! is_array($config['progress_columns'] ?? null)) {
+        $has_progress_columns = is_array($config) && is_array($config['progress_columns'] ?? null);
+        $has_deadline_status = is_array($config) && is_array($config['deadline'] ?? null) && ($config['deadline']['status_column_id'] ?? null) !== null;
+        if (! $column instanceof BoardColumn || (! $has_progress_columns && ! $has_deadline_status)) {
             return;
         }
 
@@ -31,10 +34,16 @@ class UpdateBoardColumnRequest extends FormRequest
             ->pluck('id')
             ->all();
 
-        $config['progress_columns'] = array_values(array_filter(
-            $config['progress_columns'],
-            fn ($entry) => is_array($entry) && in_array((int) ($entry['column_id'] ?? 0), $status_column_ids, true),
-        ));
+        if ($has_progress_columns) {
+            $config['progress_columns'] = array_values(array_filter(
+                $config['progress_columns'],
+                fn ($entry) => is_array($entry) && in_array((int) ($entry['column_id'] ?? 0), $status_column_ids, true),
+            ));
+        }
+
+        if ($has_deadline_status && ! in_array((int) $config['deadline']['status_column_id'], $status_column_ids, true)) {
+            $config['deadline']['status_column_id'] = null;
+        }
 
         $this->merge(['config' => $config]);
     }
@@ -130,6 +139,16 @@ class UpdateBoardColumnRequest extends FormRequest
             'config.auto_fill' => ['sometimes', 'nullable', 'array'],
             'config.auto_fill.enabled' => ['sometimes', 'boolean'],
             'config.auto_fill.include_time' => ['sometimes', 'boolean'],
+            // Date columns only: monday's Deadline mode, the countdown pie, overdue alert and done check
+            // drawn next to each date. `status_column_id` is the Status column of the same table that tells
+            // when an item is done, `done_label_ids` its labels that count as done.
+            'config.deadline' => ['sometimes', 'nullable', 'array'],
+            'config.deadline.enabled' => ['sometimes', 'boolean'],
+            'config.deadline.status_column_id' => ['sometimes', 'nullable', 'integer', Rule::exists('board_columns', 'id')->where(fn ($query) => $query
+                ->where('type', BoardColumn::TYPE_STATUS)
+                ->when($column instanceof BoardColumn, fn ($same_table) => $same_table->where('board_view_id', $column->board_view_id)->where('scope', $column->scope)))],
+            'config.deadline.done_label_ids' => ['sometimes', 'array', 'max:100'],
+            'config.deadline.done_label_ids.*' => ['string', 'max:100'],
             // Date, Creation log and Last updated columns: how the cells show their dates. Display only, values never change.
             'config.date_display' => ['sometimes', 'nullable', 'array'],
             'config.date_display.format' => ['required_with:config.date_display', 'string', Rule::in(BoardColumn::DATE_DISPLAY_FORMATS)],
