@@ -103,6 +103,8 @@ class BoardDuplicationService
             foreach ($source->columns as $column) {
                 $column_copy = $view_copy->columns()->create([
                     'board_id' => $target_item->id,
+                    // Subitem columns stay subitem columns, so the copy's hidden subitem columns still apply to subitems.
+                    'scope' => $column->scope,
                     'key' => $column->key,
                     'label' => $column->label,
                     'type' => $column->type,
