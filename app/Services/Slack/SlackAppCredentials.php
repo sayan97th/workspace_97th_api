@@ -11,8 +11,8 @@ use Illuminate\Support\Str;
  * Which Slack app the integration uses, and its credentials. An administrator picks one app from
  * Administration > Integrations > Slack:
  *
- * - The app set in the API environment (the SLACK_* variables in `config/services.php`), the
- *   97th Floor app. It is used whenever no saved app was selected.
+ * - The app set in the API environment (the SLACK_* variables in `config/services.php`), named
+ *   after the product unless SLACK_APP_NAME says otherwise. It is used whenever no saved app was selected.
  * - Any number of apps saved from the site (`slack_app_settings`), for example the Make It
  *   Simple app. One of them is used while it is selected (`is_active`), or when the environment
  *   has no app at all.
@@ -354,17 +354,14 @@ class SlackAppCredentials
      */
     public function manifest(): array
     {
-        $app_name = (string) config('app.name', 'Blueprint');
-
         return [
             'display_information' => [
-                'name' => mb_substr($app_name, 0, 35),
-                'description' => "Notifications and automation messages from {$app_name}.",
+                'name' => $this->manifestAppName(),
+                'description' => $this->manifestDescription(),
                 'background_color' => '#1f1f2e',
             ],
             'features' => [
-                // Slack shows the bot as @display_name, so it is kept to a mention friendly slug.
-                'bot_user' => ['display_name' => mb_substr(Str::slug($app_name, '_') ?: 'blueprint_bot', 0, 80), 'always_online' => true],
+                'bot_user' => ['display_name' => $this->botDisplayNames()[0], 'always_online' => true],
                 'app_home' => ['messages_tab_enabled' => true, 'messages_tab_read_only_enabled' => true],
             ],
             'oauth_config' => [
@@ -386,6 +383,73 @@ class SlackAppCredentials
                 'token_rotation_enabled' => false,
             ], fn ($value) => $value !== null),
         ];
+    }
+
+    /**
+     * The product name every Slack app of the site should carry, `APP_NAME` in the API .env.
+     */
+    public function productName(): string
+    {
+        $name = trim((string) config('app.name'));
+
+        return $name !== '' ? $name : 'Blueprint';
+    }
+
+    /**
+     * The app name Slack shows on the app's profile and on the install screen, at most 35 characters.
+     */
+    public function manifestAppName(): string
+    {
+        return mb_substr($this->productName(), 0, 35);
+    }
+
+    public function manifestDescription(): string
+    {
+        return "Notifications and automation messages from {$this->productName()}.";
+    }
+
+    /**
+     * Bot names to try, best first. The bot name is the sender name on every Slack message.
+     * The readable product name comes first, a mention friendly slug is the fallback for a
+     * workspace that only accepts lowercase bot names.
+     *
+     * @return list<string>
+     */
+    public function botDisplayNames(): array
+    {
+        $product_name = mb_substr($this->productName(), 0, 80);
+        $slug = mb_substr(Str::slug($product_name, '_') ?: 'blueprint', 0, 80);
+
+        return array_values(array_unique([$product_name, $slug]));
+    }
+
+    /**
+     * The Slack app id of an app the site knows, `environment` or a saved app's id. Null when
+     * the app does not exist or Slack never told its id (credentials typed by hand, not installed yet).
+     */
+    public function appIdFor(string $app_key): ?string
+    {
+        if ($app_key === self::ENVIRONMENT_APP_KEY) {
+            return $this->environmentValue('app_id');
+        }
+
+        $setting = ctype_digit($app_key) ? SlackAppSetting::query()->find((int) $app_key) : null;
+
+        return filled($setting?->app_id) ? (string) $setting->app_id : null;
+    }
+
+    /**
+     * The name the site shows for an app, `environment` or a saved app's id.
+     */
+    public function nameFor(string $app_key): ?string
+    {
+        if ($app_key === self::ENVIRONMENT_APP_KEY) {
+            return $this->environmentAppName();
+        }
+
+        $setting = ctype_digit($app_key) ? SlackAppSetting::query()->find((int) $app_key) : null;
+
+        return $setting ? $this->settingName($setting) : null;
     }
 
     /**
@@ -477,7 +541,8 @@ class SlackAppCredentials
 
     private function environmentAppName(): string
     {
-        return (string) (config('services.slack.app_name') ?: '97th Floor');
+        // Follows the product name unless SLACK_APP_NAME says otherwise.
+        return (string) (config('services.slack.app_name') ?: $this->productName());
     }
 
     private function settingName(?SlackAppSetting $setting): string

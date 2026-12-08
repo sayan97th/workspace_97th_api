@@ -47,11 +47,12 @@ return [
         'redirect' => env('GOOGLE_REDIRECT_URI'),
     ],
 
-    // The 97th Floor Slack app. Administration > Integrations > Slack can switch to other Slack
+    // The main Slack app. Administration > Integrations > Slack can switch to other Slack
     // app credentials saved in the database, see App\Services\Slack\SlackAppCredentials.
     // The verification token is Slack's legacy check, requests are verified with the signing secret.
     'slack' => [
-        'app_name' => env('SLACK_APP_NAME', '97th Floor'),
+        // Empty means the product name, APP_NAME.
+        'app_name' => env('SLACK_APP_NAME'),
         'app_id' => env('SLACK_APP_ID'),
         'client_id' => env('SLACK_CLIENT_ID'),
         'client_secret' => env('SLACK_CLIENT_SECRET'),

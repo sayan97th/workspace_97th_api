@@ -456,7 +456,7 @@ test('the owner creates the slack app in one step with a configuration token', f
             && $request->hasHeader('Authorization', 'Bearer xoxe.xoxp-1-configtoken')
             && $manifest['oauth_config']['redirect_urls'] === ['http://localhost/api/integrations/slack/callback']
             && $manifest['oauth_config']['scopes']['bot'] === SlackService::BOT_SCOPES
-            && $manifest['features']['bot_user']['display_name'] === 'blueprint'
+            && $manifest['features']['bot_user']['display_name'] === 'Blueprint'
             // A local API cannot answer Slack's URL check, so events are left out instead of failing the manifest.
             && ! isset($manifest['settings']['event_subscriptions']);
     });

@@ -394,6 +394,9 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
             Route::post('app', [SlackAppCredentialsController::class, 'store'])->middleware('throttle:20,1');
             Route::put('app/{slack_app}', [SlackAppCredentialsController::class, 'update'])->whereNumber('slack_app')->middleware('throttle:20,1');
             Route::delete('app/{slack_app}', [SlackAppCredentialsController::class, 'destroy'])->whereNumber('slack_app');
+            // How Slack names the app and its bot, and the rename to the product name.
+            Route::get('app/{app}/identity', [SlackAppCredentialsController::class, 'identity'])->where('app', 'environment|[0-9]+')->middleware('throttle:20,1');
+            Route::post('app/{app}/rename', [SlackAppCredentialsController::class, 'rename'])->where('app', 'environment|[0-9]+')->middleware('throttle:10,1');
         });
     });
 

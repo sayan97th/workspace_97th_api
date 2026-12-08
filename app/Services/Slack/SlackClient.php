@@ -304,6 +304,48 @@ class SlackClient
     }
 
     /**
+     * The current manifest of an existing app, as Slack stores it. Needs an app configuration
+     * token of a collaborator of that app.
+     *
+     * @return array<string, mixed>
+     */
+    public function exportAppManifest(string $configuration_token, string $app_id): array
+    {
+        return $this->send('apps.manifest.export', fn (PendingRequest $request) => $request
+            ->withToken($configuration_token)
+            ->asForm()
+            ->post(self::API_BASE_URL.'apps.manifest.export', ['app_id' => $app_id]));
+    }
+
+    /**
+     * Replaces the manifest of an existing app. Slack applies a new name and bot name to every
+     * workspace the app is installed in, no reinstall is needed for those.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @return array<string, mixed>
+     */
+    public function updateAppManifest(string $configuration_token, string $app_id, array $manifest): array
+    {
+        return $this->send('apps.manifest.update', fn (PendingRequest $request) => $request
+            ->withToken($configuration_token)
+            ->asForm()
+            ->post(self::API_BASE_URL.'apps.manifest.update', [
+                'app_id' => $app_id,
+                'manifest' => json_encode($manifest, JSON_UNESCAPED_SLASHES),
+            ]));
+    }
+
+    /**
+     * A bot's app level details, `bot.name` is the app name Slack shows. Needs `users:read`.
+     *
+     * @return array<string, mixed>
+     */
+    public function botInfo(string $bot_token, string $bot_id): array
+    {
+        return $this->getJson('bots.info', $bot_token, ['bot' => $bot_id]);
+    }
+
+    /**
      * Checks a token and returns who it belongs to: `team_id`, `team`, `user_id`, `bot_id`, `url`.
      *
      * @return array<string, mixed>
