@@ -6,6 +6,9 @@
 #   scripts/production/rename-to-blueprint.sh               # apply, then rename the Slack app
 #   scripts/production/rename-to-blueprint.sh --skip-slack  # only the .env part
 #
+# Works from your machine (over ssh, SSH_HOST) or on the server itself: when API_PATH exists
+# locally the steps run right here, no ssh needed.
+#
 # What it does on the server:
 #   1. Backs up .env (.env.backup-<timestamp>).
 #   2. Pins REDIS_PREFIX, CACHE_PREFIX, SESSION_COOKIE and HORIZON_PREFIX to their current values.
@@ -31,17 +34,48 @@ for argument in "$@"; do
   case "$argument" in
     --dry-run) is_dry_run=1 ;;
     --skip-slack) skip_slack=1 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "Unknown option: $argument" >&2; exit 1 ;;
   esac
 done
 
-echo "Server: ${ssh_host}:${api_path}"
+# On the server itself the API folder is right here, so nothing goes through ssh.
+is_local=0
+if [[ -f "${api_path}/artisan" ]]; then
+  is_local=1
+fi
+
+# Runs a script read from stdin on the server, with the given arguments.
+runScript() {
+  if [[ $is_local -eq 1 ]]; then
+    bash -s -- "$@"
+  else
+    ssh -o BatchMode=yes "$ssh_host" bash -s -- "$@"
+  fi
+}
+
+# Runs one command in the API folder on the server, `interactive` keeps a terminal for prompts.
+runCommand() {
+  local mode="$1" command="$2"
+  if [[ $is_local -eq 1 ]]; then
+    (cd "$api_path" && bash -c "$command")
+  elif [[ "$mode" == "interactive" ]]; then
+    ssh -t "$ssh_host" "cd '$api_path' && $command"
+  else
+    ssh -o BatchMode=yes "$ssh_host" "cd '$api_path' && $command"
+  fi
+}
+
+if [[ $is_local -eq 1 ]]; then
+  echo "Server: this machine, ${api_path}"
+else
+  echo "Server: ${ssh_host}:${api_path}"
+fi
 echo "Product name: ${product_name}"
 [[ $is_dry_run -eq 1 ]] && echo "Dry run, nothing is changed."
 echo
 
-ssh -o BatchMode=yes "$ssh_host" bash -s -- "$api_path" "$product_name" "$is_dry_run" <<'REMOTE'
+runScript "$api_path" "$product_name" "$is_dry_run" <<'REMOTE'
 set -euo pipefail
 api_path="$1"; product_name="$2"; is_dry_run="$3"
 cd "$api_path"
@@ -132,11 +166,11 @@ REMOTE
 if [[ $is_dry_run -eq 1 || $skip_slack -eq 1 ]]; then
   echo
   echo "Slack check only:"
-  ssh -o BatchMode=yes "$ssh_host" "cd '$api_path' && php artisan slack:rename-app --check" || true
+  runCommand batch "php artisan slack:rename-app --check" || true
   exit 0
 fi
 
 echo
 echo "Renaming the Slack app. Generate a configuration token at https://api.slack.com/apps"
 echo "(Your App Configuration Tokens > Generate Token) with a collaborator of the app, then paste the Access Token."
-ssh -t "$ssh_host" "cd '$api_path' && php artisan slack:rename-app"
+runCommand interactive "php artisan slack:rename-app"
