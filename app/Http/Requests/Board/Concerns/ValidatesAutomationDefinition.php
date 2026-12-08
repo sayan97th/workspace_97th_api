@@ -284,6 +284,7 @@ trait ValidatesAutomationDefinition
             }
             $amount = (int) ($action['params']['amount'] ?? 0);
             $minutes += match ($action['params']['unit'] ?? 'hours') {
+                'seconds' => intdiv($amount, 60),
                 'minutes' => $amount,
                 'days' => $amount * 1440,
                 default => $amount * 60,
@@ -696,9 +697,10 @@ trait ValidatesAutomationDefinition
                 'secret' => ['sometimes', 'nullable', 'string', 'max:255'],
             ],
             BoardAutomation::ACTION_WAIT => [
-                'amount' => ['required', 'integer', 'min:1', 'max:'.self::MAX_WAIT_MINUTES],
-                'unit' => ['required', Rule::in(['minutes', 'hours', 'days'])],
+                'amount' => ['required', 'integer', 'min:1', 'max:'.(($params['unit'] ?? null) === 'seconds' ? BoardAutomation::MAX_WAIT_SECONDS : self::MAX_WAIT_MINUTES)],
+                'unit' => ['required', Rule::in(['seconds', 'minutes', 'hours', 'days'])],
                 'recheck_conditions' => ['sometimes', 'boolean'],
+                'recheck_trigger' => ['sometimes', 'boolean'],
             ],
             BoardAutomation::ACTION_SHIFT_DEPENDENTS => [
                 'target_column_id' => ['required', 'integer', $column_in_view([BoardColumn::TYPE_DATE, BoardColumn::TYPE_TIMELINE])],

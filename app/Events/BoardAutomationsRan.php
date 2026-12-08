@@ -23,6 +23,9 @@ class BoardAutomationsRan implements ShouldBroadcastNow
     /**
      * @param  array<int, int>  $item_ids  root item ids to reload
      * @param  array<int, array<string, mixed>>  $runs  the run log lines, see {@see AutomationEffectCollector::recordRun()}
+     * @param  array<int, array<string, mixed>>  $scheduled  short waits that just started, see {@see AutomationEffectCollector::recordScheduled()}
+     * @param  array<int, array<string, mixed>>  $cancelled  waits cancelled before they were over, see {@see AutomationEffectCollector::recordCancelled()}
+     * @param  bool  $is_detached  sent from the queue or the scheduler, no response carries the same effects
      */
     public function __construct(
         public int $board_id,
@@ -31,6 +34,9 @@ class BoardAutomationsRan implements ShouldBroadcastNow
         public array $item_ids,
         public bool $needs_structure_refresh,
         public array $runs,
+        public array $scheduled = [],
+        public array $cancelled = [],
+        public bool $is_detached = false,
     ) {}
 
     /**
@@ -58,6 +64,9 @@ class BoardAutomationsRan implements ShouldBroadcastNow
             'item_ids' => $this->item_ids,
             'needs_structure_refresh' => $this->needs_structure_refresh,
             'runs' => array_slice($this->runs, -10),
+            'scheduled' => array_slice($this->scheduled, -50),
+            'cancelled' => array_slice($this->cancelled, -50),
+            'is_detached' => $this->is_detached,
         ];
     }
 }

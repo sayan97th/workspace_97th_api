@@ -301,7 +301,11 @@ class BoardAutomation extends Model
     /** Posts the item, the trigger and the board as JSON to `url`, signed with `secret` when one is set. */
     public const ACTION_SEND_WEBHOOK = 'send_webhook';
 
-    /** Waits `amount` `unit`s (`minutes`, `hours`, `days`) before the next actions, optionally checking the conditions again (`recheck_conditions`). */
+    /**
+     * Waits `amount` `unit`s (`seconds`, `minutes`, `hours`, `days`) before the next actions, optionally checking the
+     * conditions again (`recheck_conditions`) and, for a column trigger, that the column still holds the value it changed
+     * to (`recheck_trigger`), see {@see BoardAutomationDelayedRun}.
+     */
     public const ACTION_WAIT = 'wait';
 
     /** Moves the date or timeline `target_column_id` of every item whose dependency column `dependency_column_id` points at this item, `mode` `strict` (keep the gap) or `flexible` (only when they would overlap). */
@@ -420,6 +424,9 @@ class BoardAutomation extends Model
 
     /** The longest a "wait" step may wait, in days. */
     public const MAX_WAIT_DAYS = 30;
+
+    /** The longest a "wait" step counted in seconds may be, past it the step is counted in minutes. */
+    public const MAX_WAIT_SECONDS = 60;
 
     /**
      * @return array<int, string>

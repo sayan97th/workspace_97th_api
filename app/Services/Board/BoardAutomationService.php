@@ -4,6 +4,7 @@ namespace App\Services\Board;
 
 use App\Http\Controllers\Board\BoardItemCommentController;
 use App\Http\Controllers\Board\BoardItemController;
+use App\Jobs\Automations\ContinueDelayedAutomationRunJob;
 use App\Jobs\SendEmailJob;
 use App\Mail\Automations\AutomationEmail;
 use App\Models\BoardAutomation;
@@ -76,6 +77,9 @@ class BoardAutomationService
     /** Most items one scheduled item scan acts on per run, the rest wait for the next run. */
     public const MAX_SCAN_ITEMS = 500;
 
+    /** A wait this short, or shorter, is also queued as a delayed job so it ends on time, the scheduler only ticks every minute. */
+    private const QUEUED_WAIT_MAX_MINUTES = 15;
+
     private int $depth = 0;
 
     /** @var array<string, true> `automation_id:item_id` pairs running in the current chain */
@@ -116,6 +120,10 @@ class BoardAutomationService
      */
     public function handleValueChanged(BoardItem $item, BoardColumn $column, mixed $old_value, mixed $new_value, ?User $actor): void
     {
+        if (! $this->valuesAreEqual($old_value, $new_value)) {
+            $this->cancelOutdatedDelayedRuns($item, $column, $new_value, $actor);
+        }
+
         if (in_array($column->type, [BoardColumn::TYPE_STATUS, BoardColumn::TYPE_LABEL], true)) {
             $this->handleStatusChanged($item, $column, $old_value, $new_value, $actor);
             $this->handleAllSubitemsStatus($item, $column, $old_value, $new_value, $actor);
@@ -1372,13 +1380,16 @@ class BoardAutomationService
     private function scheduleWait(BoardAutomation $automation, array $params, string $branch, int $next_index, ?BoardItem $item, ?User $actor, array $context, string $run_uuid, bool $has_more): BoardAutomationActionOutcome
     {
         $amount = max(1, (int) ($params['amount'] ?? 1));
-        $unit = in_array($params['unit'] ?? 'hours', ['minutes', 'hours', 'days'], true) ? (string) $params['unit'] : 'hours';
+        $unit = in_array($params['unit'] ?? 'hours', ['seconds', 'minutes', 'hours', 'days'], true) ? (string) $params['unit'] : 'hours';
         $run_at = match ($unit) {
+            'seconds' => now()->addSeconds(min($amount, BoardAutomation::MAX_WAIT_SECONDS)),
             'minutes' => now()->addMinutes($amount),
             'days' => now()->addDays(min($amount, BoardAutomation::MAX_WAIT_DAYS)),
             default => now()->addHours($amount),
         };
         $label = $amount.' '.($amount === 1 ? rtrim($unit, 's') : $unit);
+        // Only a column trigger knows a value to check again, see `continueDelayedRun()`.
+        $recheck_trigger = (bool) ($params['recheck_trigger'] ?? false) && $item !== null && isset($context['column']) && $context['column'] instanceof BoardColumn;
 
         if (! $has_more) {
             return BoardAutomationActionOutcome::skipped("Nothing comes after the wait of {$label}.");
@@ -1387,7 +1398,22 @@ class BoardAutomationService
             return BoardAutomationActionOutcome::success("Would wait {$label}, then continue with the next actions.");
         }
 
-        BoardAutomationDelayedRun::create([
+        // One status change, one pending run: an older wait of the same step on the same item is replaced,
+        // so changing Done > Working > Done quickly moves the item once, not twice.
+        if ($recheck_trigger) {
+            $this->cancelDelayedRuns(
+                BoardAutomationDelayedRun::where('automation_id', $automation->id)
+                    ->where('board_item_id', $item->id)
+                    ->where('branch', $branch)
+                    ->where('next_action_index', $next_index)
+                    ->where('status', BoardAutomationDelayedRun::STATUS_PENDING)
+                    ->get(),
+                'Replaced by a newer change of the same item.',
+                $actor,
+            );
+        }
+
+        $delayed = BoardAutomationDelayedRun::create([
             'automation_id' => $automation->id,
             'board_id' => $automation->board_id,
             'board_view_id' => $automation->board_view_id,
@@ -1397,12 +1423,69 @@ class BoardAutomationService
             'branch' => $branch,
             'next_action_index' => $next_index,
             'recheck_conditions' => (bool) ($params['recheck_conditions'] ?? false),
+            'recheck_trigger' => $recheck_trigger,
             'context' => $this->serializeContext($context),
             'run_at' => $run_at,
             'status' => BoardAutomationDelayedRun::STATUS_PENDING,
         ]);
 
-        return BoardAutomationActionOutcome::success("Waiting {$label}, the next actions run at {$run_at->toDateTimeString()} (UTC).");
+        if ($run_at->lessThanOrEqualTo(now()->addMinutes(self::QUEUED_WAIT_MAX_MINUTES))) {
+            ContinueDelayedAutomationRunJob::dispatch($delayed->id)->delay($run_at)->afterCommit();
+        }
+        if ($unit === 'seconds') {
+            $this->effects->recordScheduled($automation, $delayed, $item, $automation->branchActions($branch)[$next_index] ?? null);
+        }
+
+        return BoardAutomationActionOutcome::success($unit === 'seconds'
+            ? "Waiting {$label}, then the next actions run."
+            : "Waiting {$label}, the next actions run at {$run_at->toDateTimeString()} (UTC).");
+    }
+
+    /**
+     * Cancels the waiting runs of `$item` that a newer change of `$column` made outdated: runs set
+     * off by that column changing to another value than `$new_value`, waiting with `recheck_trigger`.
+     * "When Status changes to Done, wait 3 seconds, move the item" never moves an item that went back
+     * to Working on it within those 3 seconds.
+     */
+    private function cancelOutdatedDelayedRuns(BoardItem $item, BoardColumn $column, mixed $new_value, ?User $actor): void
+    {
+        $pending = BoardAutomationDelayedRun::where('board_item_id', $item->id)
+            ->where('status', BoardAutomationDelayedRun::STATUS_PENDING)
+            ->where('recheck_trigger', true)
+            ->get()
+            ->filter(fn (BoardAutomationDelayedRun $delayed) => (int) ($delayed->context['column_id'] ?? 0) === $column->id
+                && ! $this->sameTriggerValue($delayed->context['new_value'] ?? null, $new_value));
+
+        if ($pending->isEmpty()) {
+            return;
+        }
+
+        $this->cancelDelayedRuns($pending, "\"{$column->label}\" changed again before the wait was over.", $actor);
+        if ($this->depth === 0) {
+            $this->effects->broadcastPending();
+        }
+    }
+
+    /**
+     * @param  iterable<BoardAutomationDelayedRun>  $runs
+     */
+    private function cancelDelayedRuns(iterable $runs, string $message, ?User $actor): void
+    {
+        foreach ($runs as $delayed) {
+            $claimed = BoardAutomationDelayedRun::whereKey($delayed->id)
+                ->where('status', BoardAutomationDelayedRun::STATUS_PENDING)
+                ->update(['status' => BoardAutomationDelayedRun::STATUS_CANCELLED]);
+            if ($claimed === 0) {
+                continue;
+            }
+
+            $this->effects->recordCancelled($delayed);
+            $automation = BoardAutomation::with(['board', 'creator', 'owner'])->find($delayed->automation_id);
+            if ($automation) {
+                $item = $delayed->board_item_id ? BoardItem::find($delayed->board_item_id) : null;
+                $this->recordRun($automation, $item, $actor, BoardAutomation::ACTION_WAIT, BoardAutomationActionOutcome::skipped($message), $delayed->run_uuid, $delayed->branch, max(0, $delayed->next_action_index - 1));
+            }
+        }
     }
 
     /**
@@ -1434,11 +1517,37 @@ class BoardAutomationService
                 continue;
             }
 
+            $this->effects->markDetached();
             $this->continueDelayedRun($delayed);
             $continued++;
         }
 
         return $continued;
+    }
+
+    /**
+     * Continues one waiting run once it came due, see {@see ContinueDelayedAutomationRunJob}. A run
+     * that is not due yet, already continued, cancelled or whose board is paused is left alone, the
+     * scheduler picks up whatever is still pending later.
+     *
+     * @return bool Whether the run continued.
+     */
+    public function continueDelayedRunById(int $delayed_run_id): bool
+    {
+        $delayed = BoardAutomationDelayedRun::find($delayed_run_id);
+        if (! $delayed || $delayed->status !== BoardAutomationDelayedRun::STATUS_PENDING || $delayed->run_at->isFuture() || $this->isBoardPaused($delayed->board_id)) {
+            return false;
+        }
+
+        $claimed = BoardAutomationDelayedRun::whereKey($delayed->id)->where('status', BoardAutomationDelayedRun::STATUS_PENDING)->update(['status' => BoardAutomationDelayedRun::STATUS_DONE]);
+        if ($claimed === 0) {
+            return false;
+        }
+
+        $this->effects->markDetached();
+        $this->continueDelayedRun($delayed);
+
+        return true;
     }
 
     private function continueDelayedRun(BoardAutomationDelayedRun $delayed): void
@@ -1450,6 +1559,11 @@ class BoardAutomationService
             $delayed->forceFill(['status' => BoardAutomationDelayedRun::STATUS_CANCELLED])->save();
             if ($automation) {
                 $this->recordRun($automation, $item, $actor, BoardAutomation::ACTION_WAIT, BoardAutomationActionOutcome::skipped($message), $delayed->run_uuid, $delayed->branch, max(0, $delayed->next_action_index - 1));
+            }
+            // The board stops showing the row as about to move.
+            $this->effects->recordCancelled($delayed);
+            if ($this->depth === 0) {
+                $this->effects->broadcastPending();
             }
         };
 
@@ -1468,6 +1582,11 @@ class BoardAutomationService
 
             return;
         }
+        if ($delayed->recheck_trigger && $item !== null && ! $this->triggerValueHolds($delayed, $item)) {
+            $cancel('The item no longer had the value that started the automation when the wait was over.');
+
+            return;
+        }
         if ($delayed->recheck_conditions && $item !== null && ! $this->conditionsMatch($automation, $item, $actor)) {
             $cancel('The item no longer met the conditions after the wait.');
 
@@ -1479,6 +1598,33 @@ class BoardAutomationService
             $this->runBranch($automation, $delayed->branch, $delayed->next_action_index, $item, $actor, $this->unserializeContext((array) ($delayed->context ?? [])), $run_uuid);
             $this->settleRunHealth($automation, $run_uuid);
         });
+    }
+
+    /**
+     * Whether the column that set a waiting run off still holds the value it changed to.
+     */
+    private function triggerValueHolds(BoardAutomationDelayedRun $delayed, BoardItem $item): bool
+    {
+        $column_id = (int) ($delayed->context['column_id'] ?? 0);
+        if ($column_id === 0) {
+            return true;
+        }
+
+        $current = BoardItemValue::where('item_id', $item->id)->where('column_id', $column_id)->value('value');
+
+        return $this->sameTriggerValue($current, $delayed->context['new_value'] ?? null);
+    }
+
+    /**
+     * {@see valuesAreEqual()}, reading a label id stored as `3` or `"3"` as the same value.
+     */
+    private function sameTriggerValue(mixed $first, mixed $second): bool
+    {
+        if (is_scalar($first) && is_scalar($second)) {
+            return (string) $first === (string) $second;
+        }
+
+        return $this->valuesAreEqual($first, $second);
     }
 
     /**

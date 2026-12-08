@@ -5,7 +5,9 @@ namespace App\Services\Board;
 use App\Events\BoardAutomationsRan;
 use App\Http\Middleware\AttachAutomationEffects;
 use App\Models\BoardAutomation;
+use App\Models\BoardAutomationDelayedRun;
 use App\Models\BoardAutomationRunLog;
+use App\Models\BoardGroup;
 use App\Models\BoardItem;
 use Illuminate\Support\Str;
 use Throwable;
@@ -64,7 +66,22 @@ class AutomationEffectCollector
     /** @var array<int, array<string, mixed>> */
     private array $pending_runs = [];
 
+    /** @var array<int, array<string, mixed>> short waits that just started, see {@see recordScheduled()} */
+    private array $scheduled = [];
+
+    /** @var array<int, array<string, mixed>> */
+    private array $pending_scheduled = [];
+
+    /** @var array<int, array{board_id: int, delayed_run_id: int, item_id: int|null}> waits cancelled before they were over */
+    private array $cancelled = [];
+
+    /** @var array<int, array{board_id: int, delayed_run_id: int, item_id: int|null}> */
+    private array $pending_cancelled = [];
+
     private ?int $actor_id = null;
+
+    /** True while continuing work no request waits on (a queued or scheduled "wait" step), see {@see markDetached()}. */
+    private bool $is_detached = false;
 
     public function __construct(private readonly AutomationRunContext $run_context) {}
 
@@ -131,15 +148,83 @@ class AutomationEffectCollector
         }
     }
 
+    /**
+     * A short "wait" step (seconds) that just started on an item, with the action that runs once it
+     * is over, so the board can show the row as "Moving to Review" with a countdown until it does.
+     *
+     * @param  array{type?: string, params?: array<string, mixed>}|null  $next_action
+     */
+    public function recordScheduled(BoardAutomation $automation, BoardAutomationDelayedRun $delayed, ?BoardItem $item, ?array $next_action): void
+    {
+        if ($this->run_context->isDryRun() || $item === null) {
+            return;
+        }
+
+        $action_type = (string) ($next_action['type'] ?? '');
+        $target_group = $action_type === BoardAutomation::ACTION_MOVE_TO_GROUP
+            ? BoardGroup::where('board_view_id', $automation->board_view_id)->find((int) ($next_action['params']['target_group_id'] ?? 0))
+            : null;
+
+        $line = [
+            'delayed_run_id' => $delayed->id,
+            'run_uuid' => $delayed->run_uuid,
+            'automation_id' => $automation->id,
+            'automation_name' => $automation->name ?: null,
+            'board_id' => $automation->board_id,
+            'item_id' => $item->id,
+            'action_type' => $action_type,
+            'target_group_id' => $target_group?->id,
+            'target_group_name' => $target_group?->name,
+            'target_group_color' => $target_group?->accent_color,
+            'started_at' => $delayed->created_at?->toIso8601String() ?? now()->toIso8601String(),
+            'run_at' => $delayed->run_at->toIso8601String(),
+        ];
+
+        $this->scheduled[] = $line;
+        $this->pending_scheduled[] = $line;
+        $this->touchBoard($automation->board_id);
+    }
+
+    /**
+     * A waiting run that will not continue: the status changed again, or a newer change replaced it.
+     */
+    public function recordCancelled(BoardAutomationDelayedRun $delayed): void
+    {
+        if ($this->run_context->isDryRun()) {
+            return;
+        }
+
+        $line = ['board_id' => (int) $delayed->board_id, 'delayed_run_id' => $delayed->id, 'item_id' => $delayed->board_item_id];
+        $this->cancelled[] = $line;
+        $this->pending_cancelled[] = $line;
+        $this->touchBoard((int) $delayed->board_id);
+    }
+
+    /**
+     * What follows runs outside any request, so no response carries it: the broadcasts say so, and
+     * the actor's own board applies them at once instead of waiting for a response that never comes.
+     */
+    public function markDetached(): void
+    {
+        $this->is_detached = true;
+    }
+
+    /** Makes sure the board is part of the next payload, even with no item to reload. */
+    private function touchBoard(int $board_id): void
+    {
+        $this->item_ids[$board_id] ??= [];
+        $this->pending_item_ids[$board_id] ??= [];
+    }
+
     public function hasEffects(): bool
     {
-        return $this->item_ids !== [] || $this->runs !== [];
+        return $this->item_ids !== [] || $this->runs !== [] || $this->scheduled !== [] || $this->cancelled !== [];
     }
 
     /**
      * The `automation_effects` key of the response, null when no automation ran.
      *
-     * @return array{boards: array<int, array{board_id: int, item_ids: array<int, int>, needs_structure_refresh: bool}>, runs: array<int, array<string, mixed>>, broadcast_ids: array<int, string>}|null
+     * @return array{boards: array<int, array{board_id: int, item_ids: array<int, int>, needs_structure_refresh: bool}>, runs: array<int, array<string, mixed>>, scheduled: array<int, array<string, mixed>>, cancelled: array<int, array<string, mixed>>, broadcast_ids: array<int, string>}|null
      */
     public function responsePayload(): ?array
     {
@@ -150,6 +235,8 @@ class AutomationEffectCollector
         return [
             'boards' => $this->boardsPayload($this->item_ids, $this->structure_board_ids),
             'runs' => array_values($this->runs),
+            'scheduled' => $this->scheduled,
+            'cancelled' => $this->cancelled,
             'broadcast_ids' => $this->broadcast_ids,
         ];
     }
@@ -161,15 +248,20 @@ class AutomationEffectCollector
      */
     public function broadcastPending(): void
     {
-        if ($this->pending_item_ids === [] && $this->pending_runs === []) {
+        if ($this->pending_item_ids === [] && $this->pending_runs === [] && $this->pending_scheduled === [] && $this->pending_cancelled === []) {
             return;
         }
 
         $boards = $this->boardsPayload($this->pending_item_ids, $this->pending_structure_board_ids);
         $runs = $this->pending_runs;
+        $scheduled = $this->pending_scheduled;
+        $cancelled = $this->pending_cancelled;
         $this->pending_item_ids = [];
         $this->pending_structure_board_ids = [];
         $this->pending_runs = [];
+        $this->pending_scheduled = [];
+        $this->pending_cancelled = [];
+        $on_board = fn (array $lines, int $board_id) => array_values(array_filter($lines, fn (array $line) => $line['board_id'] === $board_id));
 
         foreach ($boards as $board) {
             $broadcast_id = (string) Str::uuid();
@@ -183,7 +275,10 @@ class AutomationEffectCollector
                     actor_id: $this->actor_id,
                     item_ids: $is_too_big ? [] : $board['item_ids'],
                     needs_structure_refresh: $board['needs_structure_refresh'] || $is_too_big,
-                    runs: array_values(array_filter($runs, fn (array $line) => $line['board_id'] === $board['board_id'])),
+                    runs: $on_board($runs, $board['board_id']),
+                    scheduled: $on_board($scheduled, $board['board_id']),
+                    cancelled: $on_board($cancelled, $board['board_id']),
+                    is_detached: $this->is_detached,
                 ));
             } catch (Throwable $exception) {
                 // The socket is a nicety, the response already carries the effects for the actor.
