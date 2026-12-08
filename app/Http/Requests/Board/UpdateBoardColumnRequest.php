@@ -12,10 +12,11 @@ use Illuminate\Validation\Rule;
 class UpdateBoardColumnRequest extends FormRequest
 {
     /**
-     * Some column settings name Status columns of the same table: a Progress tracking column's
-     * `progress_columns` and a Date column's `deadline.status_column_id`. The frontend sends the
+     * Some column settings name other columns of the same table: a Progress tracking column's
+     * `progress_columns`, a Date column's `deadline.status_column_id` (a Status column) and its
+     * optional `deadline.people_column_id` (a People column). The frontend sends the
      * whole config back on every settings save, so references to a Status column deleted since
-     * are dropped here, and they never fail an unrelated save.
+     * or one deleted since are dropped here, and they never fail an unrelated save.
      */
     protected function prepareForValidation(): void
     {
@@ -23,16 +24,20 @@ class UpdateBoardColumnRequest extends FormRequest
         $config = $this->input('config');
         $has_progress_columns = is_array($config) && is_array($config['progress_columns'] ?? null);
         $has_deadline_status = is_array($config) && is_array($config['deadline'] ?? null) && ($config['deadline']['status_column_id'] ?? null) !== null;
-        if (! $column instanceof BoardColumn || (! $has_progress_columns && ! $has_deadline_status)) {
+        $has_deadline_people = is_array($config) && is_array($config['deadline'] ?? null) && ($config['deadline']['people_column_id'] ?? null) !== null;
+        if (! $column instanceof BoardColumn || (! $has_progress_columns && ! $has_deadline_status && ! $has_deadline_people)) {
             return;
         }
 
-        $status_column_ids = BoardColumn::query()
+        $sibling_ids_by_type = BoardColumn::query()
             ->where('board_view_id', $column->board_view_id)
             ->where('scope', $column->scope)
-            ->where('type', BoardColumn::TYPE_STATUS)
-            ->pluck('id')
-            ->all();
+            ->whereIn('type', [BoardColumn::TYPE_STATUS, BoardColumn::TYPE_PEOPLE])
+            ->get(['id', 'type'])
+            ->groupBy('type')
+            ->map(fn ($columns) => $columns->pluck('id')->all());
+        $status_column_ids = $sibling_ids_by_type->get(BoardColumn::TYPE_STATUS, []);
+        $people_column_ids = $sibling_ids_by_type->get(BoardColumn::TYPE_PEOPLE, []);
 
         if ($has_progress_columns) {
             $config['progress_columns'] = array_values(array_filter(
@@ -43,6 +48,10 @@ class UpdateBoardColumnRequest extends FormRequest
 
         if ($has_deadline_status && ! in_array((int) $config['deadline']['status_column_id'], $status_column_ids, true)) {
             $config['deadline']['status_column_id'] = null;
+        }
+
+        if ($has_deadline_people && ! in_array((int) $config['deadline']['people_column_id'], $people_column_ids, true)) {
+            $config['deadline']['people_column_id'] = null;
         }
 
         $this->merge(['config' => $config]);
@@ -146,6 +155,9 @@ class UpdateBoardColumnRequest extends FormRequest
             'config.deadline.enabled' => ['sometimes', 'boolean'],
             'config.deadline.status_column_id' => ['sometimes', 'nullable', 'integer', Rule::exists('board_columns', 'id')->where(fn ($query) => $query
                 ->where('type', BoardColumn::TYPE_STATUS)
+                ->when($column instanceof BoardColumn, fn ($same_table) => $same_table->where('board_view_id', $column->board_view_id)->where('scope', $column->scope)))],
+            'config.deadline.people_column_id' => ['sometimes', 'nullable', 'integer', Rule::exists('board_columns', 'id')->where(fn ($query) => $query
+                ->where('type', BoardColumn::TYPE_PEOPLE)
                 ->when($column instanceof BoardColumn, fn ($same_table) => $same_table->where('board_view_id', $column->board_view_id)->where('scope', $column->scope)))],
             'config.deadline.done_label_ids' => ['sometimes', 'array', 'max:100'],
             'config.deadline.done_label_ids.*' => ['string', 'max:100'],

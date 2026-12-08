@@ -205,9 +205,10 @@ trait RunsColumnActions
             return BoardAutomationActionOutcome::skipped("The \"{$column->label}\" timer was not running.");
         }
 
+        // The Time Tracking Log turns a stop into a session and recounts the total, see TimeTrackingSessionService.
         $next = $is_start
-            ? ['seconds' => $seconds, 'running_since' => Carbon::now()->toIso8601String()]
-            : ['seconds' => $seconds + max(0, (int) Carbon::parse($running_since)->diffInSeconds(Carbon::now())), 'running_since' => null];
+            ? ['seconds' => $seconds, 'running_since' => Carbon::now()->toIso8601String(), 'action' => 'start']
+            : ['seconds' => $seconds + max(0, (int) Carbon::parse($running_since)->diffInSeconds(Carbon::now())), 'running_since' => null, 'action' => 'stop'];
 
         $this->writeValue($subject, $column, $next, $actor);
         $verb = $is_start ? 'started' : 'stopped';

@@ -61,6 +61,7 @@ use App\Http\Controllers\Board\BoardItemController;
 use App\Http\Controllers\Board\BoardItemDependencyController;
 use App\Http\Controllers\Board\BoardItemMoveController;
 use App\Http\Controllers\Board\BoardItemNotificationMuteController;
+use App\Http\Controllers\Board\BoardItemTimeSessionController;
 use App\Http\Controllers\Board\BoardItemUpdatesExportController;
 use App\Http\Controllers\Board\BoardNotificationMuteController;
 use App\Http\Controllers\Board\BoardSavedFilterController;
@@ -744,6 +745,15 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
             // A button column's "press", fires the automations watching that button.
             Route::post('{board_item}/buttons/{column}', [BoardItemButtonController::class, 'press'])->middleware('throttle:60,1');
             Route::put('{board_item}/dependencies/{column}', [BoardItemDependencyController::class, 'update']);
+            // A Time Tracking cell's Time Tracking Log, its sessions and their Excel export.
+            Route::prefix('{board_item}/time-tracking/{column}/sessions')->group(function () {
+                Route::get('/', [BoardItemTimeSessionController::class, 'index']);
+                Route::post('/', [BoardItemTimeSessionController::class, 'store'])->middleware('throttle:60,1');
+                Route::delete('/', [BoardItemTimeSessionController::class, 'clear']);
+                Route::get('export', [BoardItemTimeSessionController::class, 'export'])->middleware('account.permission:export_data');
+                Route::patch('{session}', [BoardItemTimeSessionController::class, 'update']);
+                Route::delete('{session}', [BoardItemTimeSessionController::class, 'destroy']);
+            });
             // The item card's Activity Log tab.
             Route::get('{board_item}/activity', [BoardItemActivityController::class, 'index']);
             Route::get('{board_item}/updates/export', [BoardItemUpdatesExportController::class, 'export'])->middleware('account.permission:export_data');

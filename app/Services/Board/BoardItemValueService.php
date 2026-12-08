@@ -30,6 +30,7 @@ class BoardItemValueService
         private readonly BoardDependencyScheduler $dependency_scheduler,
         private readonly ConnectBoardColumnService $connect_service,
         private readonly BoardItemIdAssigner $item_id_assigner,
+        private readonly TimeTrackingSessionService $time_tracking,
     ) {}
 
     /**
@@ -76,10 +77,16 @@ class BoardItemValueService
                 }
             }
 
-            $board_item->values()->updateOrCreate(
-                ['column_id' => $column->id],
-                ['value' => $value]
-            );
+            if ($column->type === BoardColumn::TYPE_TIME_TRACKING) {
+                // The Time Tracking Log's sessions decide the total, see TimeTrackingSessionService.
+                // It writes the value row itself, under a lock, and hands back what it replaced.
+                [$old_value, $value] = $this->time_tracking->resolveWrite($board_item, $column, $value, $actor);
+            } else {
+                $board_item->values()->updateOrCreate(
+                    ['column_id' => $column->id],
+                    ['value' => $value]
+                );
+            }
 
             if ($record_activity) {
                 $this->activity_service->record($board_item, $column, $old_value, $value, $actor);

@@ -270,8 +270,8 @@ class BoardDuplicationService
     /**
      * Some columns name other columns of their tab by id, so their copies would still point at
      * the source tab's columns. Repoints each one at the freshly cloned column: a formula's
-     * expression and legacy `source_column_ids`, a Date column's `deadline.status_column_id`
-     * and a Progress tracking column's `progress_columns`.
+     * expression and legacy `source_column_ids`, a Date column's `deadline.status_column_id` and
+     * `deadline.people_column_id`, and a Progress tracking column's `progress_columns`.
      *
      * @param  array<int, BoardColumn>  $column_copies
      * @param  array<int, int>  $column_id_map  source column id => copy column id
@@ -288,6 +288,10 @@ class BoardDuplicationService
             // A Date column's Deadline mode and a Progress tracking column name Status columns of the same tab.
             if (is_array($config['deadline'] ?? null) && isset($config['deadline']['status_column_id'])) {
                 $config['deadline']['status_column_id'] = $column_id_map[(int) $config['deadline']['status_column_id']] ?? null;
+            }
+
+            if (is_array($config['deadline'] ?? null) && isset($config['deadline']['people_column_id'])) {
+                $config['deadline']['people_column_id'] = $column_id_map[(int) $config['deadline']['people_column_id']] ?? null;
             }
 
             if (is_array($config['progress_columns'] ?? null)) {

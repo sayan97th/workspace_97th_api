@@ -10,7 +10,7 @@ class SendDueDateRemindersCommand extends Command
 {
     protected $signature = 'board:send-due-date-reminders';
 
-    protected $description = 'Notifies every person assigned to an item whose Date column reminder is due today — see DueDateReminderService';
+    protected $description = 'Notifies the people of every item whose Date or Timeline column reminder is due today, see DueDateReminderService';
 
     public function __construct(private readonly DueDateReminderService $reminder_service)
     {
