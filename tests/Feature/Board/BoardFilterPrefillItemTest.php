@@ -254,3 +254,65 @@ test('a Reporter column still gets the creator when the filter fills another Peo
         ->assertJsonPath("item.values.{$owner->id}", [(string) $teammate->id])
         ->assertJsonPath("item.values.{$reporter->id}", [(string) $user->id]);
 });
+
+test('an item created in a "Client is Princess Cruises" filter view is tagged with that client and stays in the view', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    $view = BoardView::where('board_id', $board->id)->firstOrFail();
+    $client = BoardColumn::factory()->create([
+        'board_id' => $board->id,
+        'board_view_id' => $view->id,
+        'type' => BoardColumn::TYPE_TAGS,
+        'label' => 'Client',
+    ]);
+    $princess = $board->tags()->create(['label' => 'Princess Cruises', 'color' => '#c4c4c4', 'position' => 0]);
+    $other = $board->tags()->create(['label' => 'Autumn', 'color' => '#579bfc', 'position' => 1]);
+    $other_item = $board->items()->create(['group_id' => $group->id, 'name' => 'Other client', 'position' => 0]);
+    $other_item->values()->create(['column_id' => $client->id, 'value' => [(string) $other->id]]);
+
+    $created_id = $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'PCL test',
+            'group_id' => $group->id,
+            'values' => [(string) $client->id => [(string) $princess->id]],
+        ])
+        ->assertCreated()
+        ->assertJsonPath("item.values.{$client->id}", [(string) $princess->id])
+        ->json('item.id');
+
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_rows' => [['column_id' => (string) $client->id, 'condition' => 'is', 'value' => '', 'values' => [(string) $princess->id]]],
+    ]))->toBe([$created_id]);
+});
+
+test('text, number and checkbox values from "Is" filters are stored with the new item and match those filters', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    $view = BoardView::where('board_id', $board->id)->firstOrFail();
+    $column = fn (string $type, string $label) => BoardColumn::factory()->create([
+        'board_id' => $board->id,
+        'board_view_id' => $view->id,
+        'type' => $type,
+        'label' => $label,
+    ]);
+    $account = $column(BoardColumn::TYPE_TEXT, 'Account');
+    $hours = $column(BoardColumn::TYPE_NUMBER, 'Hours');
+    $billable = $column(BoardColumn::TYPE_CHECKBOX, 'Billable');
+    $board->items()->create(['group_id' => $group->id, 'name' => 'Unrelated', 'position' => 0]);
+
+    $created_id = $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'New item',
+            'group_id' => $group->id,
+            'values' => [(string) $account->id => 'Princess Cruises', (string) $hours->id => 3, (string) $billable->id => true],
+        ])
+        ->assertCreated()
+        ->json('item.id');
+
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_operator' => 'and',
+        'advanced_filter_rows' => [
+            ['column_id' => (string) $account->id, 'condition' => 'is', 'value' => 'princess cruises', 'values' => []],
+            ['column_id' => (string) $hours->id, 'condition' => 'equals', 'value' => '3', 'values' => []],
+            ['column_id' => (string) $billable->id, 'condition' => 'is_checked', 'value' => '', 'values' => []],
+        ],
+    ]))->toBe([$created_id]);
+});
