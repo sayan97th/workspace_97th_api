@@ -29,6 +29,9 @@ use Illuminate\Support\Collection;
  */
 class ChartDataService
 {
+    /** The item fields a chart and its filters read (no `description`, which can hold a whole document). */
+    private const ITEM_FIELDS = ['id', 'board_id', 'group_id', 'parent_id', 'name', 'position', 'is_archived', 'is_priority', 'created_by_id', 'created_at', 'updated_at', 'deleted_at'];
+
     /** Sentinel `group_by`/`split_by` value meaning "bucket by the board's own tables (groups)", not a column. */
     private const GROUP_SENTINEL = '__group__';
 
@@ -73,7 +76,13 @@ class ChartDataService
             return $this->emptyResult($board, $config);
         }
 
-        $source_view->loadMissing(['columns', 'groups.items.values']);
+        // Only what a chart and its filters read: item descriptions (rich text, a whole document
+        // at times) and value timestamps stay in the database.
+        $source_view->loadMissing([
+            'columns',
+            'groups.items' => fn ($query) => $query->select(self::ITEM_FIELDS),
+            'groups.items.values' => fn ($query) => $query->select(['id', 'item_id', 'column_id', 'value']),
+        ]);
         $columns_by_id = $source_view->columns->keyBy('id');
 
         $group_by_columns = $this->groupByColumnOptions($source_view);

@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * `GET /api/dashboards/{item}/widget-data`: the one payload every widget reads. Only what a
  * viewer may see, only the Main table, only the values widgets use, and never more than
- * {@see DashboardDataService::MAX_ITEMS} items.
+ * {@see DashboardDataService::maxItems()} items. The payload streams out and carries a
+ * `version`, a client sending it back gets `{not_modified: true}` while nothing changed.
  */
 function widgetDataLeaf(Workspace $workspace, string $label, array $attributes = []): WorkspaceNavigationItem
 {
@@ -62,12 +63,13 @@ test('a dashboard without boards answers an empty payload', function () {
     $this->actingAs($this->owner, 'api')
         ->getJson($this->url)
         ->assertOk()
-        ->assertExactJson([
+        ->assertJson([
             'boards' => [],
             'people' => [],
             'is_truncated' => false,
-            'max_items' => DashboardDataService::MAX_ITEMS,
-        ]);
+            'max_items' => DashboardDataService::maxItems(),
+        ])
+        ->assertJsonStructure(['version']);
 });
 
 test('boards follow the dashboard order and archived or deleted boards are left out', function () {
@@ -153,7 +155,7 @@ test('an item without values is sent with an empty object, not an empty list', f
     ['board' => $board, 'group' => $group] = widgetDataBoard($this->dashboard, 'Orders');
     BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'Blank']);
 
-    $content = $this->actingAs($this->owner, 'api')->getJson($this->url)->assertOk()->getContent();
+    $content = $this->actingAs($this->owner, 'api')->getJson($this->url)->assertOk()->streamedContent();
 
     expect($content)->toContain('"values":{}');
 });
@@ -191,13 +193,14 @@ test('people are listed once each, with their name, across every board', functio
 });
 
 test('a dashboard stops reading items at the limit and says it was truncated', function () {
+    config(['dashboard.widget_data.max_items' => 250, 'dashboard.widget_data.chunk_size' => 100]);
     $first = widgetDataBoard($this->dashboard, 'Big board', 0);
     $second = widgetDataBoard($this->dashboard, 'Second board', 1);
 
-    // Inserted in bulk: 5000 factory calls would make the suite slow.
+    // Inserted in bulk, and read back in several chunks.
     $now = now();
     $rows = [];
-    for ($index = 0; $index < DashboardDataService::MAX_ITEMS - 1; $index++) {
+    for ($index = 0; $index < DashboardDataService::maxItems() - 1; $index++) {
         $rows[] = [
             'id' => 1000000000 + $index,
             'board_id' => $first['board']->id,
@@ -216,8 +219,87 @@ test('a dashboard stops reading items at the limit and says it was truncated', f
     $response = $this->actingAs($this->owner, 'api')->getJson($this->url)->assertOk();
 
     expect($response->json('is_truncated'))->toBeTrue()
-        ->and(count($response->json('boards.0.items')))->toBe(DashboardDataService::MAX_ITEMS - 1)
+        ->and($response->json('max_items'))->toBe(250)
+        ->and(count($response->json('boards.0.items')))->toBe(DashboardDataService::maxItems() - 1)
+        ->and(collect($response->json('boards.0.items'))->pluck('position')->filter()->all())->toBe([])
+        ->and(collect($response->json('boards.0.items'))->pluck('name')->take(3)->all())->toBe(['Item 0', 'Item 1', 'Item 2'])
         ->and(count($response->json('boards.1.items')))->toBe(1);
+});
+
+test('items follow the board order, table by table, across chunks', function () {
+    config(['dashboard.widget_data.chunk_size' => 50]);
+    ['board' => $board, 'view' => $view, 'group' => $first_group] = widgetDataBoard($this->dashboard, 'Orders');
+    $top_group = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'name' => 'Top', 'position' => -1]);
+    $status = BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Status', 'type' => BoardColumn::TYPE_STATUS]);
+
+    BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $first_group->id, 'name' => 'Later', 'position' => 0]);
+    $second = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $top_group->id, 'name' => 'Second', 'position' => 2]);
+    BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $top_group->id, 'name' => 'First', 'position' => 1]);
+    BoardItemValue::create(['item_id' => $second->id, 'column_id' => $status->id, 'value' => 'done']);
+
+    $response = $this->actingAs($this->owner, 'api')->getJson($this->url)->assertOk();
+
+    expect(collect($response->json('boards.0.items'))->pluck('name')->all())->toBe(['First', 'Second', 'Later'])
+        ->and(collect($response->json('boards.0.groups'))->pluck('name')->all())->toBe(['Top', 'This week'])
+        ->and($response->json('boards.0.items.1.values'))->toBe([(string) $status->id => 'done'])
+        ->and($response->json('boards.0.items.0.group_id'))->toBe($top_group->id);
+});
+
+test('a client holding the current version gets not modified, until the board changes', function () {
+    ['board' => $board, 'view' => $view, 'group' => $group] = widgetDataBoard($this->dashboard, 'Orders');
+    $status = BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Status', 'type' => BoardColumn::TYPE_STATUS]);
+    $item = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'Launch']);
+
+    $version = $this->actingAs($this->owner, 'api')->getJson($this->url)->assertOk()->json('version');
+    expect($version)->toBeString()->not->toBeEmpty();
+
+    $this->actingAs($this->owner, 'api')
+        ->getJson("{$this->url}?version={$version}")
+        ->assertOk()
+        ->assertExactJson(['not_modified' => true, 'version' => $version]);
+
+    // A value written, an item added or one deleted: each one is a new version.
+    $this->travel(2)->seconds();
+    $value = BoardItemValue::create(['item_id' => $item->id, 'column_id' => $status->id, 'value' => 'done']);
+    $after_value = $this->actingAs($this->owner, 'api')->getJson("{$this->url}?version={$version}")->assertOk();
+    expect($after_value->json('not_modified'))->toBeNull()
+        ->and($after_value->json('boards.0.items.0.values'))->toBe([(string) $status->id => 'done'])
+        ->and($after_value->json('version'))->not->toBe($version);
+
+    $value->delete();
+    $after_delete = $this->actingAs($this->owner, 'api')->getJson("{$this->url}?version={$after_value->json('version')}")->assertOk();
+    expect($after_delete->json('not_modified'))->toBeNull()
+        ->and($after_delete->json('boards.0.items.0.values'))->toBe([]);
+
+    BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'Follow up']);
+    $after_item = $this->actingAs($this->owner, 'api')->getJson("{$this->url}?version={$after_delete->json('version')}")->assertOk();
+    expect(count($after_item->json('boards.0.items')))->toBe(2);
+});
+
+test('deleted items and subitems are never sent, and a delete is a new version', function () {
+    ['board' => $board, 'view' => $view, 'group' => $group] = widgetDataBoard($this->dashboard, 'Orders');
+    BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Hours', 'type' => BoardColumn::TYPE_NUMBER, 'scope' => BoardColumn::SCOPE_SUBITEM]);
+    $kept = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'Kept']);
+    $deleted = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'Deleted']);
+    BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'parent_id' => $kept->id, 'name' => 'Kept subitem']);
+    $deleted_subitem = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'parent_id' => $kept->id, 'name' => 'Deleted subitem']);
+
+    $version = $this->actingAs($this->owner, 'api')->getJson($this->url)->assertOk()->json('version');
+    $deleted->delete();
+    $deleted_subitem->delete();
+
+    $response = $this->actingAs($this->owner, 'api')->getJson("{$this->url}?version={$version}")->assertOk();
+
+    expect($response->json('not_modified'))->toBeNull()
+        ->and(collect($response->json('boards.0.items'))->pluck('name')->all())->toBe(['Kept'])
+        ->and(collect($response->json('boards.0.subitems'))->pluck('name')->all())->toBe(['Kept subitem']);
+});
+
+test('a version longer than any real one is rejected', function () {
+    $this->actingAs($this->owner, 'api')
+        ->getJson($this->url.'?version='.str_repeat('a', 65))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('version');
 });
 
 test('a viewer who cannot open a private connected board never receives its data', function () {

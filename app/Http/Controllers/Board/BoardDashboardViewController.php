@@ -6,6 +6,7 @@ use App\Enums\BoardViewType;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Dashboard\DashboardWidgetController;
 use App\Http\Requests\Dashboard\SaveDashboardWidgetLayoutRequest;
+use App\Http\Requests\Dashboard\ShowDashboardWidgetDataRequest;
 use App\Http\Requests\Dashboard\StoreDashboardWidgetRequest;
 use App\Http\Requests\Dashboard\UpdateDashboardSettingsRequest;
 use App\Http\Requests\Dashboard\UpdateDashboardWidgetRequest;
@@ -19,6 +20,7 @@ use App\Services\Dashboard\DashboardWidgetService;
 use App\Support\BoardEditGate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * A board's Dashboard or Chart tab ("+ > Dashboard" / "+ > Chart", like monday.com): widgets
@@ -137,11 +139,11 @@ class BoardDashboardViewController extends Controller
      * This board's Main table columns, groups and items, the same payload a dashboard leaf
      * builds for its connected boards.
      */
-    public function data(Request $request, WorkspaceNavigationItem $item, BoardView $board_view): JsonResponse
+    public function data(ShowDashboardWidgetDataRequest $request, WorkspaceNavigationItem $item, BoardView $board_view): Response
     {
         $this->ensureDashboardView($item, $board_view);
 
-        return response()->json($this->data->buildForBoards(collect([$item]), $request->user()));
+        return $this->data->respond(collect([$item]), $request->user(), $request->knownVersion());
     }
 
     /**

@@ -9,6 +9,8 @@ use App\Models\BoardVisit;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Models\WorkspaceNavigationItem;
+use App\Services\Board\ChartDataService;
+use Mockery\MockInterface;
 
 /**
  * The "Recently visited" card previews on the Home page: each card previews
@@ -132,4 +134,44 @@ test('a doc previews its outline', function () {
         ->assertJsonPath('data.0.preview.doc.blocks.0.text', 'Launch plan')
         ->assertJsonPath('data.0.preview.doc.blocks.1.type', 'todo')
         ->assertJsonPath('data.0.preview.doc.blocks.1.checked', true);
+});
+
+test('a chart preview is added up once, and again only after the board changes', function () {
+    $user = User::factory()->create();
+    $board = createPreviewBoard($user);
+    $table = BoardView::factory()->create(['board_id' => $board->id]);
+    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $table->id]);
+    $status = BoardColumn::factory()->create([
+        'board_id' => $board->id,
+        'board_view_id' => $table->id,
+        'type' => BoardColumn::TYPE_STATUS,
+        'config' => ['options' => [
+            ['id' => 'todo', 'label' => 'To do', 'color' => '#579bfc'],
+            ['id' => 'done', 'label' => 'Done', 'color' => '#00c875'],
+        ]],
+    ]);
+    foreach (['todo', 'todo', 'done'] as $option_id) {
+        BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id])
+            ->values()->create(['column_id' => $status->id, 'value' => $option_id]);
+    }
+    $chart = BoardView::factory()->create([
+        'board_id' => $board->id,
+        'view_type' => 'chart',
+        'is_primary' => false,
+        'chart_config' => ['chart_type' => 'bar', 'group_by_column_id' => (string) $status->id, 'aggregate_fn' => 'count'],
+    ]);
+    BoardVisit::recordView($user->id, $board->id, $chart->id);
+
+    // Three Home loads, one board change in between: two builds, the second load is served from cache.
+    $this->partialMock(ChartDataService::class, fn (MockInterface $mock) => $mock->shouldReceive('build')->twice()->passthru());
+
+    $values = fn () => collect($this->actingAs($user, 'api')->getJson('/api/home/recent-boards')->assertOk()->json('data.0.preview.chart.points'))->pluck('value')->all();
+
+    expect($values())->toEqual([2, 1])
+        ->and($values())->toEqual([2, 1]);
+
+    BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id])
+        ->values()->create(['column_id' => $status->id, 'value' => 'done']);
+
+    expect($values())->toEqual([2, 2]);
 });

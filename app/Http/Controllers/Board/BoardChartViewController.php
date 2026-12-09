@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Board;
 use App\Enums\BoardViewType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Board\UpdateBoardChartRequest;
+use App\Http\Requests\Dashboard\ShowDashboardWidgetDataRequest;
 use App\Models\BoardView;
 use App\Models\WorkspaceNavigationItem;
 use App\Services\Board\BoardChartConfigService;
@@ -12,6 +13,7 @@ use App\Services\Dashboard\DashboardDataService;
 use App\Support\BoardEditGate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * A board's Chart tab, like monday.com's chart view: the same engine as a dashboard Chart
@@ -49,11 +51,11 @@ class BoardChartViewController extends Controller
      *
      * This board's Main table columns, groups and items, the payload the widget engine reads.
      */
-    public function data(Request $request, WorkspaceNavigationItem $item, BoardView $board_view): JsonResponse
+    public function data(ShowDashboardWidgetDataRequest $request, WorkspaceNavigationItem $item, BoardView $board_view): Response
     {
         $this->ensureChartView($item, $board_view);
 
-        return response()->json($this->data->buildForBoards(collect([$item]), $request->user()));
+        return $this->data->respond(collect([$item]), $request->user(), $request->knownVersion());
     }
 
     /**

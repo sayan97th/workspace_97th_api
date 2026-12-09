@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Dashboard;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dashboard\SaveDashboardWidgetLayoutRequest;
+use App\Http\Requests\Dashboard\ShowDashboardWidgetDataRequest;
 use App\Http\Requests\Dashboard\StoreDashboardWidgetRequest;
 use App\Http\Requests\Dashboard\UpdateDashboardWidgetRequest;
 use App\Models\DashboardWidget;
@@ -13,6 +14,7 @@ use App\Services\Dashboard\DashboardWidgetService;
 use App\Support\BoardEditGate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * A dashboard's widgets, like monday.com's "Add widget": list, add, rename, change settings,
@@ -126,11 +128,13 @@ class DashboardWidgetController extends Controller
      *
      * The connected boards' columns, tables and items every widget reads.
      */
-    public function data(Request $request, WorkspaceNavigationItem $item): JsonResponse
+    public function data(ShowDashboardWidgetDataRequest $request, WorkspaceNavigationItem $item): Response
     {
         $this->ensureDashboard($item);
 
-        return response()->json($this->data->build($item, $request->user()));
+        $user = $request->user();
+
+        return $this->data->respond($this->data->visibleBoards($item, $user), $user, $request->knownVersion());
     }
 
     private function ensureDashboard(WorkspaceNavigationItem $item): void

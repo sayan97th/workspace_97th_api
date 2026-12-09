@@ -13,10 +13,12 @@ use App\Models\BoardViewFile;
 use App\Models\BoardVisit;
 use App\Models\Workspace;
 use App\Models\WorkspaceNavigationItem;
+use App\Services\Board\BoardDataFingerprint;
 use App\Services\Board\ChartDataService;
 use App\Support\DocOutline;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 /**
@@ -54,6 +56,9 @@ class RecentBoardPreviewService
 
     private const CHART_SERIES_LIMIT = 3;
 
+    /** How long a chart preview is kept while its board, tab and widget stay the same. */
+    private const CHART_PREVIEW_TTL_HOURS = 24;
+
     private const FORM_QUESTION_LIMIT = 4;
 
     private const FILE_LIMIT = 6;
@@ -78,7 +83,10 @@ class RecentBoardPreviewService
     /** Tabs whose preview is drawn from the board's items. */
     private const ITEM_KINDS = ['table', 'kanban', 'gantt', 'calendar', 'workload'];
 
-    public function __construct(private readonly ChartDataService $charts) {}
+    public function __construct(
+        private readonly ChartDataService $charts,
+        private readonly BoardDataFingerprint $fingerprints,
+    ) {}
 
     /**
      * @param  Collection<int, BoardVisit>  $visits  each with its `board` loaded
@@ -527,20 +535,53 @@ class RecentBoardPreviewService
      */
     private function chartPreview(WorkspaceNavigationItem $board, ?BoardView $view): array
     {
-        $chart_type = (string) ($view?->chart_config['chart_type'] ?? 'bar');
+        if ($view === null) {
+            return ['chart_type' => 'bar', 'points' => [], 'series' => []];
+        }
+
+        // Adding up a big board takes seconds: the preview is kept until the board, the tab
+        // (its filter) or its Chart widget changes, and for a day at most ("This week" moves).
+        $key = 'home-chart-preview:'.$view->id.':'.BoardDataFingerprint::hash([
+            $view->updated_at?->toIso8601String(),
+            (array) $view->dashboardWidgets()->where('kind', 'chart')->selectRaw('count(*) as total, max(updated_at) as last_change')->first()?->toArray(),
+            $this->fingerprints->forBoard($board->id),
+            Carbon::today()->toDateString(),
+        ]);
+
+        $cached = Cache::get($key);
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        [$preview, $is_complete] = $this->buildChartPreview($board, $view);
+        if ($is_complete) {
+            Cache::put($key, $preview, now()->addHours(self::CHART_PREVIEW_TTL_HOURS));
+        }
+
+        return $preview;
+    }
+
+    /**
+     * The preview's numbers, and whether they are complete (a failed build is never kept).
+     *
+     * @return array{0: array{chart_type: string, points: array<int, array{label: string, color: string|null, value: float}>, series: array<int, array{color: string|null, values: array<int, float>}>}, 1: bool}
+     */
+    private function buildChartPreview(WorkspaceNavigationItem $board, BoardView $view): array
+    {
+        $chart_type = (string) ($view->chart_config['chart_type'] ?? 'bar');
 
         try {
-            $result = $view ? $this->charts->build($board, $view) : null;
+            $result = $this->charts->build($board, $view);
         } catch (Throwable) {
-            $result = null;
+            return [['chart_type' => $chart_type, 'points' => [], 'series' => []], false];
         }
-        if (! $result || ! ($result['has_data'] ?? false)) {
-            return ['chart_type' => (string) ($result['config']['chart_type'] ?? $chart_type), 'points' => [], 'series' => []];
+        if (! ($result['has_data'] ?? false)) {
+            return [['chart_type' => (string) ($result['config']['chart_type'] ?? $chart_type), 'points' => [], 'series' => []], true];
         }
 
         $series = collect($result['series']);
 
-        return [
+        return [[
             'chart_type' => (string) $result['config']['chart_type'],
             'points' => collect($result['categories'])
                 ->take(self::CHART_POINT_LIMIT)
@@ -559,7 +600,7 @@ class RecentBoardPreviewService
                 ])
                 ->values()
                 ->all(),
-        ];
+        ], true];
     }
 
     // ── Form ───────────────────────────────────────────────────────────────
