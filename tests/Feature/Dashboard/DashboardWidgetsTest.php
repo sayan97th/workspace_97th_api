@@ -152,7 +152,7 @@ test('widget data lists the connected boards columns, tables and items with thei
         'config' => ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#00c875']]],
     ]);
     $people = BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Owner', 'type' => BoardColumn::TYPE_PEOPLE]);
-    BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Notes', 'type' => BoardColumn::TYPE_LONG_TEXT]);
+    BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Notes', 'type' => BoardColumn::TYPE_BUTTON]);
     $group = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'name' => 'Kids Fiction']);
     $item = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'The Book Thief']);
     BoardItemValue::create(['item_id' => $item->id, 'column_id' => $status->id, 'value' => 'done']);

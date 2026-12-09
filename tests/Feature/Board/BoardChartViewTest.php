@@ -316,3 +316,36 @@ test('the Home preview follows the chart widget once the tab holds widgets', fun
         ->assertJsonPath('config.chart_type', 'pie');
     expect(array_sum($response->json('series.0.data')))->toEqual(105);
 });
+
+test('gallery chart types, benchmark lines, top items and table columns are saved', function () {
+    $this->actingAs($this->user, 'api')
+        ->putJson($this->base_url, ['settings' => [
+            'chart_type' => 'stacked_column_100',
+            'benchmarks' => [['value' => 40, 'label' => 'Capacity', 'color' => '#e2445c'], ['value' => null]],
+            'category_limit' => ['mode' => 'top', 'count' => 5],
+            'table_columns' => ['__name__', 'people:designer'],
+        ]])
+        ->assertOk()
+        ->assertJsonPath('config.chart_type', 'stacked_column_100')
+        ->assertJsonPath('config.widget.benchmarks.0.label', 'Capacity')
+        ->assertJsonPath('config.widget.category_limit.count', 5);
+
+    $this->actingAs($this->user, 'api')
+        ->putJson($this->base_url, ['settings' => [
+            'chart_type' => 'radar',
+            'benchmarks' => array_fill(0, 6, ['value' => 1]),
+            'category_limit' => ['mode' => 'middle', 'count' => 0],
+        ]])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['settings.chart_type', 'settings.benchmarks', 'settings.category_limit.mode', 'settings.category_limit.count']);
+});
+
+test('the Home preview draws gallery types with the closest shape', function () {
+    seedWorkloadBoard($this);
+    $this->chart_view->update(['chart_config' => ['version' => 2, 'chart_type' => 'stacked_area', 'widget' => ['chart_type' => 'stacked_area', 'x_axis' => 'people:designer']]]);
+
+    $this->actingAs($this->user, 'api')
+        ->getJson("/api/boards/{$this->board->id}/views/{$this->chart_view->id}/chart-data")
+        ->assertOk()
+        ->assertJsonPath('config.chart_type', 'line');
+});

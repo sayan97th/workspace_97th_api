@@ -26,7 +26,17 @@ class BoardChartConfigService
 {
     public const VERSION = 2;
 
-    public const CHART_TYPES = ['bar', 'stacked_bar', 'line', 'pie', 'donut', 'funnel'];
+    /** monday's chart type gallery, "column" types draw horizontal bars, "_100" stacks to 100%. */
+    public const CHART_TYPES = [
+        'bar', 'stacked_bar', 'stacked_bar_100',
+        'column', 'stacked_column', 'stacked_column_100',
+        'line', 'line_smooth', 'line_stepped', 'stacked_line', 'stacked_line_100',
+        'area', 'stacked_area', 'stacked_area_100',
+        'pie', 'donut', 'bubble', 'funnel',
+    ];
+
+    /** Most benchmark lines one chart draws. */
+    public const MAX_BENCHMARKS = 5;
 
     /** How a funnel paints its stages: status label colors, all green, or blue with a green last stage. */
     public const FUNNEL_COLOR_MODES = ['status', 'green', 'blue_green'];

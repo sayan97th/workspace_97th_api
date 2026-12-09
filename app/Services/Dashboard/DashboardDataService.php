@@ -5,6 +5,7 @@ namespace App\Services\Dashboard;
 use App\Models\BoardColumn;
 use App\Models\BoardItem;
 use App\Models\BoardItemValue;
+use App\Models\BoardView;
 use App\Models\DashboardBoard;
 use App\Models\User;
 use App\Models\WorkspaceNavigationItem;
@@ -28,6 +29,9 @@ class DashboardDataService
     /** How many items one dashboard reads across all its boards, the rest is left out (`is_truncated`). */
     public const MAX_ITEMS = 5000;
 
+    /** How many subitems one board sends, for charts on a "Subitems of" X-axis. */
+    public const MAX_SUBITEMS = 5000;
+
     /** The column types widgets read, every other column's values stay on the board. */
     public const DATA_COLUMN_TYPES = [
         BoardColumn::TYPE_STATUS,
@@ -41,6 +45,12 @@ class DashboardDataService
         BoardColumn::TYPE_CHECKBOX,
         BoardColumn::TYPE_RATING,
         BoardColumn::TYPE_TEXT,
+        // For the table under a chart ("Choose which columns to show") and Vote on the Y-axis.
+        BoardColumn::TYPE_VOTE,
+        BoardColumn::TYPE_LONG_TEXT,
+        BoardColumn::TYPE_EMAIL,
+        BoardColumn::TYPE_PHONE,
+        BoardColumn::TYPE_LINK,
     ];
 
     /** File fields a Files Gallery needs, everything else (storage paths) stays on the server. */
@@ -88,6 +98,12 @@ class DashboardDataService
                     $person_ids = $person_ids->merge((array) ($entry['values'][$column_id] ?? []));
                 }
             }
+            $subitem_people_ids = collect($payload['subitem_columns'])->where('type', BoardColumn::TYPE_PEOPLE)->pluck('id')->all();
+            foreach ($payload['subitems'] as $entry) {
+                foreach ($subitem_people_ids as $column_id) {
+                    $person_ids = $person_ids->merge((array) ($entry['values']->{$column_id} ?? []));
+                }
+            }
 
             // An item without values must still be a JSON object, not an empty array.
             $payload['items'] = array_map(fn (array $entry) => [...$entry, 'values' => (object) $entry['values']], $payload['items']);
@@ -113,6 +129,8 @@ class DashboardDataService
             'columns' => [],
             'groups' => [],
             'items' => [],
+            'subitem_columns' => [],
+            'subitems' => [],
         ];
 
         $view = $this->view_resolver->resolveForRead($board, null);
@@ -122,12 +140,8 @@ class DashboardDataService
 
         $hidden_ids = $this->column_permissions->hiddenColumnIds($board->id, $user);
 
-        /** @var Collection<int, BoardColumn> $columns */
-        $columns = $view->columns()
-            ->where('scope', BoardColumn::SCOPE_ITEM)
-            ->whereIn('type', self::DATA_COLUMN_TYPES)
-            ->when($hidden_ids !== [], fn ($query) => $query->whereNotIn('id', $hidden_ids))
-            ->get(['id', 'board_id', 'board_view_id', 'label', 'type', 'config', 'position']);
+        $columns = $this->dataColumns($view, BoardColumn::SCOPE_ITEM, $hidden_ids);
+        $subitem_columns = $this->dataColumns($view, BoardColumn::SCOPE_SUBITEM, $hidden_ids);
 
         $groups = $view->groups()->where('is_archived', false)->get(['id', 'board_view_id', 'name', 'accent_color', 'position']);
         $group_position = $groups->pluck('position', 'id');
@@ -158,19 +172,7 @@ class DashboardDataService
 
         return [
             ...$base,
-            'columns' => $columns->map(fn (BoardColumn $column) => [
-                'id' => (string) $column->id,
-                'label' => $column->label,
-                'type' => $column->type,
-                'options' => collect($column->config['options'] ?? [])
-                    ->map(fn ($option) => [
-                        'id' => (string) ($option['id'] ?? ''),
-                        'label' => (string) ($option['label'] ?? ''),
-                        'color' => (string) ($option['color'] ?? '#c4c4c4'),
-                    ])
-                    ->values()
-                    ->all(),
-            ])->values()->all(),
+            'columns' => $this->columnPayload($columns),
             'groups' => $groups->map(fn ($group) => [
                 'id' => $group->id,
                 'name' => $group->name,
@@ -181,14 +183,99 @@ class DashboardDataService
                 'name' => $item->name,
                 'group_id' => $item->group_id,
                 'created_at' => $item->created_at?->toIso8601String(),
-                'values' => $item->values
-                    ->filter(fn (BoardItemValue $value) => $value->value !== null && $value->value !== '' && $value->value !== [])
-                    ->mapWithKeys(fn (BoardItemValue $value) => [
-                        (string) $value->column_id => $this->widgetValue($types_by_id[$value->column_id] ?? null, $value->value),
-                    ])
-                    ->all(),
+                'values' => $this->itemValues($item, $types_by_id),
             ])->all(),
+            'subitem_columns' => $this->columnPayload($subitem_columns),
+            'subitems' => $this->subitems($items, $subitem_columns),
         ];
+    }
+
+    /**
+     * The columns widgets read on one level of the board: the items' own or the subitems'.
+     *
+     * @param  array<int, int>  $hidden_ids
+     * @return Collection<int, BoardColumn>
+     */
+    private function dataColumns(BoardView $view, string $scope, array $hidden_ids): Collection
+    {
+        return $view->columns()
+            ->where('scope', $scope)
+            ->whereIn('type', self::DATA_COLUMN_TYPES)
+            ->when($hidden_ids !== [], fn ($query) => $query->whereNotIn('id', $hidden_ids))
+            ->get(['id', 'board_id', 'board_view_id', 'label', 'type', 'config', 'position']);
+    }
+
+    /**
+     * @param  Collection<int, BoardColumn>  $columns
+     * @return array<int, array<string, mixed>>
+     */
+    private function columnPayload(Collection $columns): array
+    {
+        return $columns->map(fn (BoardColumn $column) => [
+            'id' => (string) $column->id,
+            'label' => $column->label,
+            'type' => $column->type,
+            'options' => collect($column->config['options'] ?? [])
+                ->map(fn ($option) => [
+                    'id' => (string) ($option['id'] ?? ''),
+                    'label' => (string) ($option['label'] ?? ''),
+                    'color' => (string) ($option['color'] ?? '#c4c4c4'),
+                ])
+                ->values()
+                ->all(),
+        ])->values()->all();
+    }
+
+    /**
+     * @param  Collection<int|string, string>  $types_by_id
+     * @return array<string, mixed>
+     */
+    private function itemValues(BoardItem $item, Collection $types_by_id): array
+    {
+        return $item->values
+            ->filter(fn (BoardItemValue $value) => $value->value !== null && $value->value !== '' && $value->value !== [])
+            ->mapWithKeys(fn (BoardItemValue $value) => [
+                (string) $value->column_id => $this->widgetValue($types_by_id[$value->column_id] ?? null, $value->value),
+            ])
+            ->all();
+    }
+
+    /**
+     * Subitems of the items sent, for a chart on a "Subitems of" X-axis. Each one carries its
+     * parent's group, so "Groups" and the filters (which run on the parents) narrow them too.
+     * Boards without subitem columns send none.
+     *
+     * @param  Collection<int, BoardItem>  $items
+     * @param  Collection<int, BoardColumn>  $columns
+     * @return array<int, array<string, mixed>>
+     */
+    private function subitems(Collection $items, Collection $columns): array
+    {
+        if ($items->isEmpty() || $columns->isEmpty()) {
+            return [];
+        }
+
+        $group_by_parent = $items->pluck('group_id', 'id');
+        $column_ids = $columns->pluck('id')->all();
+        $types_by_id = $columns->pluck('type', 'id');
+
+        return BoardItem::query()
+            ->whereIn('parent_id', $group_by_parent->keys())
+            ->where('is_archived', false)
+            ->orderBy('parent_id')
+            ->orderBy('position')
+            ->limit(self::MAX_SUBITEMS)
+            ->with(['values' => fn ($query) => $query->whereIn('column_id', $column_ids)])
+            ->get(['id', 'parent_id', 'name', 'position', 'created_at'])
+            ->map(fn (BoardItem $subitem) => [
+                'id' => $subitem->id,
+                'name' => $subitem->name,
+                'parent_id' => $subitem->parent_id,
+                'group_id' => $group_by_parent[$subitem->parent_id] ?? 0,
+                'created_at' => $subitem->created_at?->toIso8601String(),
+                'values' => (object) $this->itemValues($subitem, $types_by_id),
+            ])
+            ->all();
     }
 
     /**
@@ -202,7 +289,9 @@ class DashboardDataService
                 ->map(fn (array $file) => array_intersect_key($file, array_flip(self::FILE_FIELDS)))
                 ->values()
                 ->all(),
-            BoardColumn::TYPE_PEOPLE, BoardColumn::TYPE_DROPDOWN => array_values(array_map('strval', (array) $value)),
+            BoardColumn::TYPE_PEOPLE, BoardColumn::TYPE_DROPDOWN, BoardColumn::TYPE_VOTE => array_values(array_map('strval', (array) $value)),
+            // Widgets only show a line of a long text, never the whole note.
+            BoardColumn::TYPE_LONG_TEXT => is_string($value) ? mb_substr(trim(strip_tags($value)), 0, 200) : $value,
             default => $value,
         };
     }

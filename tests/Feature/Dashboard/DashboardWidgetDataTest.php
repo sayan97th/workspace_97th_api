@@ -138,7 +138,7 @@ test('only the column types widgets read are sent, and empty values are left out
     ['board' => $board, 'view' => $view, 'group' => $group] = widgetDataBoard($this->dashboard, 'Orders');
     $date = BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Due', 'type' => BoardColumn::TYPE_DATE]);
     $text = BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Client', 'type' => BoardColumn::TYPE_TEXT]);
-    BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Notes', 'type' => BoardColumn::TYPE_LONG_TEXT]);
+    BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'label' => 'Notes', 'type' => BoardColumn::TYPE_BUTTON]);
     $item = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'Order 1']);
     BoardItemValue::create(['item_id' => $item->id, 'column_id' => $date->id, 'value' => '2026-12-24']);
     BoardItemValue::create(['item_id' => $item->id, 'column_id' => $text->id, 'value' => '']);
@@ -234,4 +234,42 @@ test('a viewer who cannot open a private connected board never receives its data
 
     expect(collect($this->actingAs($this->member, 'api')->getJson($this->url)->json('boards'))->pluck('label')->all())
         ->toBe(['Open board', 'Private board']);
+});
+
+test('subitems are sent with their own columns and their parent group, for a "Subitems of" X-axis', function () {
+    ['board' => $board, 'view' => $view, 'group' => $group] = widgetDataBoard($this->dashboard, 'Orders');
+    $status = BoardColumn::factory()->create([
+        'board_id' => $board->id,
+        'board_view_id' => $view->id,
+        'label' => 'Stage',
+        'type' => BoardColumn::TYPE_STATUS,
+        'scope' => BoardColumn::SCOPE_SUBITEM,
+        'config' => ['options' => [['id' => 'd', 'label' => 'Done', 'color' => '#00c875']]],
+    ]);
+    $owner = BoardColumn::factory()->create([
+        'board_id' => $board->id,
+        'board_view_id' => $view->id,
+        'label' => 'Owner',
+        'type' => BoardColumn::TYPE_PEOPLE,
+        'scope' => BoardColumn::SCOPE_SUBITEM,
+    ]);
+    $parent = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'name' => 'Order 1']);
+    $subitem = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'parent_id' => $parent->id, 'name' => 'Pack']);
+    BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id, 'parent_id' => $parent->id, 'name' => 'Archived', 'is_archived' => true]);
+    BoardItemValue::create(['item_id' => $subitem->id, 'column_id' => $status->id, 'value' => 'd']);
+    BoardItemValue::create(['item_id' => $subitem->id, 'column_id' => $owner->id, 'value' => [$this->member->id]]);
+
+    $response = $this->actingAs($this->owner, 'api')->getJson($this->url)->assertOk();
+
+    expect(collect($response->json('boards.0.columns'))->pluck('label')->all())->toBe([])
+        ->and(collect($response->json('boards.0.subitem_columns'))->pluck('label')->all())->toBe(['Stage', 'Owner'])
+        ->and($response->json('boards.0.subitems'))->toHaveCount(1)
+        ->and($response->json('boards.0.subitems.0'))->toMatchArray([
+            'id' => $subitem->id,
+            'name' => 'Pack',
+            'parent_id' => $parent->id,
+            'group_id' => $group->id,
+        ])
+        ->and($response->json("boards.0.subitems.0.values.{$status->id}"))->toBe('d')
+        ->and(collect($response->json('people'))->pluck('id')->all())->toContain((string) $this->member->id);
 });

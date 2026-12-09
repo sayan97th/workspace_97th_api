@@ -314,7 +314,13 @@ class ChartDataService
 
     private function resolveChartType(?string $configured): string
     {
-        return in_array($configured, ['bar', 'stacked_bar', 'line', 'pie', 'donut'], true) ? $configured : 'bar';
+        // The Home preview draws five shapes: every gallery type maps to the closest one.
+        return match ($configured) {
+            'bar', 'stacked_bar', 'line', 'pie', 'donut' => $configured,
+            'stacked_bar_100', 'stacked_column', 'stacked_column_100' => 'stacked_bar',
+            'line_smooth', 'line_stepped', 'stacked_line', 'stacked_line_100', 'area', 'stacked_area', 'stacked_area_100' => 'line',
+            default => 'bar',
+        };
     }
 
     /**
