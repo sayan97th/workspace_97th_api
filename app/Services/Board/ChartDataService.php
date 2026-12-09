@@ -50,6 +50,18 @@ class ChartDataService
     public function build(WorkspaceNavigationItem $board, BoardView $chart_view, ?int $current_user_id = null): array
     {
         $config = $chart_view->chart_config ?? [];
+        // Since Chart tabs hold widgets, the preview draws the tab's first Chart widget with the tab's filter.
+        $chart_widget = ! empty(($chart_view->dashboard_config ?? [])['widgets_seeded'])
+            ? $chart_view->dashboardWidgets()->where('kind', 'chart')->orderBy('id')->first()
+            : null;
+        if ($chart_widget !== null) {
+            $config = [
+                'version' => BoardChartConfigService::VERSION,
+                'chart_type' => $chart_widget->settings['chart_type'] ?? 'bar',
+                'widget' => $chart_widget->settings ?? [],
+                'filter' => $chart_view->dashboard_config ?? [],
+            ];
+        }
         $widget = BoardChartConfigService::widgetSettings($config);
         if ($widget !== null) {
             // Version 2 reads the board's Main table, like the widget engine the tab runs on.
@@ -105,6 +117,10 @@ class ChartDataService
         if ($widget !== null && is_array($config['filter'] ?? null)) {
             // Filters narrow the items first: "Due is This week" never adds up last month's hours.
             $items = BoardChartConfigService::filterItems($items, $source_view->columns, $config['filter'], $board->id, $current_user_id);
+        }
+        if ($widget !== null && is_array($widget['group_ids'] ?? null)) {
+            // "Choose groups" keeps only the picked groups' items, the first group for "Top group".
+            $items = BoardChartConfigService::filterGroups($items, $widget['group_ids'], $board->id, $source_view->groups->first()?->id);
         }
 
         if ($items->isEmpty()) {

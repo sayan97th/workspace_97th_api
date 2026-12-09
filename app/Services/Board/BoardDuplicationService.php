@@ -179,7 +179,11 @@ class BoardDuplicationService
      */
     private function copyDashboardWidgets(BoardView $source, BoardView $view_copy, WorkspaceNavigationItem $target_item, ?int $created_by_id): void
     {
-        if ($source->view_type !== BoardViewType::Dashboard->value) {
+        if (! in_array($source->view_type, [BoardViewType::Dashboard->value, BoardViewType::Chart->value], true)) {
+            return;
+        }
+        // A Chart tab never opened since widgets came keeps its chart_config, the copy seeds from it.
+        if ($source->view_type === BoardViewType::Chart->value && empty(($source->dashboard_config ?? [])['widgets_seeded'])) {
             return;
         }
 

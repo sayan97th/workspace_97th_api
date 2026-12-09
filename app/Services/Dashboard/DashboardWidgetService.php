@@ -2,10 +2,12 @@
 
 namespace App\Services\Dashboard;
 
+use App\Enums\BoardViewType;
 use App\Models\BoardView;
 use App\Models\DashboardWidget;
 use App\Models\User;
 use App\Models\WorkspaceNavigationItem;
+use App\Services\Board\BoardChartConfigService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -18,7 +20,7 @@ use Illuminate\Validation\ValidationException;
  * (`settings`), never a copy of board data, so it always shows what the boards hold now.
  *
  * Widgets live on a dashboard leaf ({@see WorkspaceNavigationItem}, `view_key = dashboard`)
- * or on a board's Dashboard tab ({@see BoardView}, `view_type = dashboard`). Both expose
+ * or on a board's Dashboard or Chart tab ({@see BoardView}, `view_type = dashboard|chart`). Both expose
  * `dashboardWidgets()`, so every method below works for either.
  */
 class DashboardWidgetService
@@ -237,7 +239,12 @@ class DashboardWidgetService
                 }
             }
 
-            $this->saveOwnerSettings($dashboard, [...$settings, 'widgets_seeded' => true]);
+            // A Chart tab saved before widgets keeps the filter it opened with.
+            $chart_filter = $dashboard instanceof BoardView && $dashboard->view_type === BoardViewType::Chart->value && ! isset($settings['board_filters'])
+                ? ($dashboard->chart_config['filter'] ?? null)
+                : null;
+
+            $this->saveOwnerSettings($dashboard, [...$settings, ...(is_array($chart_filter) ? $chart_filter : []), 'widgets_seeded' => true]);
         });
     }
 
@@ -252,6 +259,16 @@ class DashboardWidgetService
                 'title' => 'Table',
                 'layout' => ['x' => 0, 'y' => 0, 'w' => self::GRID_COLUMNS, 'h' => self::KINDS['table']['h']],
                 'settings' => [],
+            ]];
+        }
+
+        if ($dashboard->view_type === BoardViewType::Chart->value) {
+            // monday's Chart view: a widgets view that starts with one full width Chart widget.
+            return [[
+                'kind' => 'chart',
+                'title' => 'Chart',
+                'layout' => ['x' => 0, 'y' => 0, 'w' => self::GRID_COLUMNS, 'h' => 12],
+                'settings' => BoardChartConfigService::starterWidgetSettings($dashboard),
             ]];
         }
 

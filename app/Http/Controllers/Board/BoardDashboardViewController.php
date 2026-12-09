@@ -21,7 +21,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * A board's Dashboard tab ("+ > Dashboard" in the board views menu, like monday.com): widgets
+ * A board's Dashboard or Chart tab ("+ > Dashboard" / "+ > Chart", like monday.com): widgets
  * on a grid that read this board's Main table, plus the filter everyone opening the tab
  * starts from. It runs on the same widget engine as a dashboard leaf
  * ({@see DashboardWidgetController}), the board is its only
@@ -181,7 +181,8 @@ class BoardDashboardViewController extends Controller
     private function ensureDashboardView(WorkspaceNavigationItem $item, BoardView $board_view): void
     {
         abort_if($board_view->board_id !== $item->id, 404);
-        abort_if($board_view->view_type !== BoardViewType::Dashboard->value, 422, 'This view is not a dashboard.');
+        // Chart tabs are widgets views too, like monday's: they start with one Chart widget.
+        abort_unless(in_array($board_view->view_type, [BoardViewType::Dashboard->value, BoardViewType::Chart->value], true), 422, 'This view is not a dashboard.');
     }
 
     private function ensureWidgetOf(BoardView $board_view, DashboardWidget $widget): void

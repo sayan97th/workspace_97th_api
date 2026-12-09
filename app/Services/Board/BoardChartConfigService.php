@@ -26,7 +26,16 @@ class BoardChartConfigService
 {
     public const VERSION = 2;
 
-    public const CHART_TYPES = ['bar', 'stacked_bar', 'line', 'pie', 'donut'];
+    public const CHART_TYPES = ['bar', 'stacked_bar', 'line', 'pie', 'donut', 'funnel'];
+
+    /** How a funnel paints its stages: status label colors, all green, or blue with a green last stage. */
+    public const FUNNEL_COLOR_MODES = ['status', 'green', 'blue_green'];
+
+    /** "Choose groups" entry that follows whichever group is first on the board. */
+    public const TOP_GROUP = '__top__';
+
+    /** Most labels a chart keeps a custom name, color or place for. */
+    public const MAX_CATEGORIES = 200;
 
     public const AGGREGATES = ['count', 'sum', 'average', 'median', 'min', 'max'];
 
@@ -56,6 +65,61 @@ class BoardChartConfigService
         }
 
         return $config['widget'];
+    }
+
+    /**
+     * The settings of the Chart widget a Chart tab starts with, like monday's chart view (a
+     * widgets view holding one Chart widget). A tab saved before keeps its chart: version 2
+     * settings carry over as they are, version 1 column ids become widget column keys.
+     *
+     * @return array<string, mixed>
+     */
+    public static function starterWidgetSettings(BoardView $view): array
+    {
+        $config = $view->chart_config ?? [];
+        $defaults = ['chart_type' => 'bar', 'date_bucket' => 'month', 'show_labels' => true, 'show_empty_values' => false, 'sort_by' => 'default'];
+
+        $widget = self::widgetSettings($config);
+        if ($widget !== null) {
+            return [...$defaults, ...$widget];
+        }
+        if ($config === [] || ! isset($config['group_by_column_id'])) {
+            return [...$defaults, 'chart_type' => in_array($config['chart_type'] ?? null, self::CHART_TYPES, true) ? $config['chart_type'] : 'bar'];
+        }
+
+        $source = BoardView::query()
+            ->where('board_id', $view->board_id)
+            ->when(isset($config['source_view_id']), fn ($query) => $query->whereKey($config['source_view_id']), fn ($query) => $query->where('is_primary', true))
+            ->first();
+        $columns = $source?->columns ?? collect();
+        $keyOf = function ($column_id) use ($columns): ?string {
+            if ($column_id === null || $column_id === '') {
+                return null;
+            }
+            if ($column_id === '__group__') {
+                return '__group__';
+            }
+            $column = $columns->first(fn (BoardColumn $entry) => (string) $entry->id === (string) $column_id);
+
+            return $column !== null ? self::columnKey($column) : null;
+        };
+
+        $aggregate = in_array($config['aggregate_fn'] ?? null, ['count', 'sum', 'average'], true) ? $config['aggregate_fn'] : 'count';
+        $value_column = $keyOf($config['value_column_id'] ?? null);
+        $series = $aggregate === 'count' || $value_column === null
+            ? ['column' => self::COUNT_SERIES, 'aggregate' => 'count']
+            : ['column' => $value_column, 'aggregate' => $aggregate];
+
+        return [
+            ...$defaults,
+            'chart_type' => in_array($config['chart_type'] ?? null, self::CHART_TYPES, true) ? $config['chart_type'] : 'bar',
+            'x_axis' => $keyOf($config['group_by_column_id'] ?? null),
+            'split_by' => $keyOf($config['split_by_column_id'] ?? null),
+            'date_bucket' => in_array($config['date_bucket'] ?? null, ['day', 'week', 'month'], true) ? $config['date_bucket'] : 'month',
+            'aggregate' => $series['aggregate'],
+            'value_column' => $value_column,
+            'y_columns' => [$series],
+        ];
     }
 
     /**
@@ -101,6 +165,40 @@ class BoardChartConfigService
         $view->update(['chart_config' => $config]);
 
         return $config;
+    }
+
+    /**
+     * Items of the groups picked in "Choose groups" (`board_id:group_id` or `board_id:__top__`).
+     * No pick means every group.
+     *
+     * @param  Collection<int, BoardItem>  $items
+     * @param  array<int, mixed>|null  $group_ids
+     * @param  int|null  $top_group_id  the board's first group right now
+     * @return Collection<int, BoardItem>
+     */
+    public static function filterGroups(Collection $items, ?array $group_ids, int $board_id, ?int $top_group_id): Collection
+    {
+        if ($group_ids === null || $group_ids === []) {
+            return $items;
+        }
+
+        $picked = [];
+        foreach ($group_ids as $key) {
+            [$key_board_id, $group_id] = array_pad(explode(':', (string) $key, 2), 2, '');
+            if ((int) $key_board_id !== $board_id) {
+                continue;
+            }
+            if ($group_id === self::TOP_GROUP) {
+                if ($top_group_id !== null) {
+                    $picked[$top_group_id] = true;
+                }
+
+                continue;
+            }
+            $picked[(int) $group_id] = true;
+        }
+
+        return $items->filter(fn (BoardItem $item) => isset($picked[(int) $item->group_id]))->values();
     }
 
     /**
