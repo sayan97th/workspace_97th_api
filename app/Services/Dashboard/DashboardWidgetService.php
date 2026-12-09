@@ -8,6 +8,7 @@ use App\Models\DashboardWidget;
 use App\Models\User;
 use App\Models\WorkspaceNavigationItem;
 use App\Services\Board\BoardChartConfigService;
+use App\Support\TonkPalette;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -277,7 +278,7 @@ class DashboardWidgetService
                 'kind' => 'numbers',
                 'title' => 'Total items',
                 'layout' => ['x' => 0, 'y' => 0, 'w' => 4, 'h' => 5],
-                'settings' => ['aggregate' => 'count', 'unit_position' => 'left', 'decimals' => 0, 'accent' => '#0073ea'],
+                'settings' => ['aggregate' => 'count', 'unit_position' => 'left', 'decimals' => 0, 'accent' => TonkPalette::BLUE],
             ],
             [
                 'kind' => 'battery',

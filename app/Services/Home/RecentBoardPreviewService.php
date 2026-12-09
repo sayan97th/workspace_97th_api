@@ -16,6 +16,7 @@ use App\Models\WorkspaceNavigationItem;
 use App\Services\Board\BoardDataFingerprint;
 use App\Services\Board\ChartDataService;
 use App\Support\DocOutline;
+use App\Support\TonkPalette;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -468,7 +469,7 @@ class RecentBoardPreviewService
                 }
                 $status_color = $status_column ? $this->optionColor($status_column, $data['values'][$item->id][$status_column->id] ?? null) : null;
 
-                return [...$span, 'color' => $status_color ?? $group->accent_color ?? '#579bfc'];
+                return [...$span, 'color' => $status_color ?? $group->accent_color ?? TonkPalette::BLUE];
             });
         })->filter()->values();
     }
