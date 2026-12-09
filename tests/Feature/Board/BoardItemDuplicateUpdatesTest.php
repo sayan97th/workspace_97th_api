@@ -8,8 +8,11 @@ use App\Models\BoardItemCommentAttachment;
 use App\Models\BoardItemCommentBookmark;
 use App\Models\BoardItemCommentLike;
 use App\Models\BoardItemCommentMention;
+use App\Models\BoardItemCommentMentionsOnly;
+use App\Models\BoardItemCommentNotify;
 use App\Models\BoardItemCommentReaction;
 use App\Models\BoardItemCommentRevision;
+use App\Models\BoardItemCommentView;
 use App\Models\Notification;
 use App\Models\User;
 use App\Models\Workspace;
@@ -17,6 +20,7 @@ use App\Models\WorkspaceNavigationItem;
 use App\Services\Board\BoardActivityLogger;
 use App\Services\Board\BoardItemUpdateDuplicator;
 use App\Services\Board\CommentAttachmentService;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 
@@ -348,4 +352,332 @@ test('a retried request with the same request key does not duplicate twice', fun
 
     duplicateRow($user, $board, $item, ['request_key' => 'click-2'])->assertCreated();
     expect(BoardItem::where('name', 'Launch (copy)')->count())->toBe(2);
+});
+
+/** Stores a file on the app disk and attaches it to `$comment`. */
+function attachDuplicateFile(BoardItemComment $comment, string $file_name, string $contents = 'file'): BoardItemCommentAttachment
+{
+    $path = "board-comment-attachments/{$comment->item_id}/{$file_name}";
+    Storage::disk(config('filesystems.app_disk'))->put($path, $contents);
+
+    return $comment->attachments()->create([
+        'file_name' => $file_name,
+        'file_path' => $path,
+        'extension' => pathinfo($file_name, PATHINFO_EXTENSION),
+        'mime_type' => 'application/octet-stream',
+        'size_bytes' => strlen($contents),
+    ]);
+}
+
+// ── Several rows, scopes and options ───────────────────────────────────────
+
+test('duplicating several items at once gives each copy only its own updates', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $first = $board->items()->create(['group_id' => $group->id, 'name' => 'First', 'position' => 0]);
+    $second = $board->items()->create(['group_id' => $group->id, 'name' => 'Second', 'position' => 1]);
+    createDuplicateUpdate($first, $user, 'About first');
+    createDuplicateUpdate($second, $user, 'About second one');
+    createDuplicateUpdate($second, $user, 'About second two');
+
+    $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items/duplicate", ['item_ids' => [$second->id, $first->id], 'with_updates' => true])
+        ->assertCreated()
+        ->assertJsonCount(2, 'items')
+        ->assertJsonPath('items.0.name', 'First (copy)')
+        ->assertJsonPath('items.0.comment_count', 1)
+        ->assertJsonPath('items.1.name', 'Second (copy)')
+        ->assertJsonPath('items.1.comment_count', 2);
+
+    expect(copyOf($first)->comments()->pluck('body')->all())->toBe(['About first'])
+        ->and(copyOf($second)->comments()->orderBy('id')->pluck('body')->all())->toBe(['About second one', 'About second two']);
+});
+
+test('without subitems, only the item own updates are copied', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $sub = $board->items()->create(['group_id' => $group->id, 'parent_id' => $item->id, 'name' => 'Design', 'position' => 0]);
+    createDuplicateUpdate($item, $user, 'Parent update');
+    createDuplicateUpdate($sub, $user, 'Subitem update');
+
+    duplicateRow($user, $board, $item, ['with_updates' => true, 'with_subitems' => false])
+        ->assertCreated()
+        ->assertJsonPath('items.0.subitem_count', 0)
+        ->assertJsonCount(0, 'items.0.children');
+
+    expect(copyOf($item)->comments()->pluck('body')->all())->toBe(['Parent update'])
+        ->and(BoardItemComment::where('body', 'Subitem update')->count())->toBe(1);
+});
+
+test('archived subitems and their updates are left out', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $archived = $board->items()->create(['group_id' => $group->id, 'parent_id' => $item->id, 'name' => 'Old', 'position' => 0, 'is_archived' => true]);
+    createDuplicateUpdate($archived, $user, 'Archived update');
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+
+    expect(copyOf($item)->children()->count())->toBe(0)
+        ->and(BoardItemComment::where('body', 'Archived update')->count())->toBe(1);
+});
+
+// ── Thread content ─────────────────────────────────────────────────────────
+
+test('replies of a deleted update and deleted replies are not copied', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $kept = createDuplicateUpdate($item, $user, 'Kept');
+    createDuplicateUpdate($item, $user, 'Kept reply', $kept);
+    createDuplicateUpdate($item, $user, 'Deleted reply', $kept)->delete();
+    $gone = createDuplicateUpdate($item, $user, 'Gone');
+    createDuplicateUpdate($item, $user, 'Orphan reply', $gone);
+    $gone->delete();
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+
+    $copied = copyOf($item)->comments()->withTrashed()->orderBy('id')->get();
+    expect($copied->pluck('body')->all())->toBe(['Kept', 'Kept reply'])
+        ->and($copied[1]->parent_id)->toBe($copied[0]->id);
+});
+
+test('files attached to replies are copied onto the copied reply', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Update');
+    $reply = createDuplicateUpdate($item, $user, 'Reply with file', $update);
+    attachDuplicateFile($reply, 'notes.txt', 'reply notes');
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+
+    $copied_reply = copyOf($item)->comments()->whereNotNull('parent_id')->sole();
+    $attachment = $copied_reply->attachments()->sole();
+    expect($attachment->file_name)->toBe('notes.txt')
+        ->and(Storage::disk(config('filesystems.app_disk'))->get($attachment->file_path))->toBe('reply notes')
+        ->and($attachment->file_path)->not->toBe("board-comment-attachments/{$item->id}/notes.txt");
+});
+
+test('automation updates, resolved threads and plain text bodies keep their state', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    createDuplicateUpdate($item, $user, '**Status** changed', null, [
+        'user_id' => null,
+        'sender_type' => Notification::SENDER_AUTOMATIONS,
+    ]);
+    createDuplicateUpdate($item, $user, 'Solved', null, [
+        'resolved_at' => Carbon::parse('2026-05-06 09:00:00'),
+        'resolved_by_id' => $user->id,
+    ]);
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+
+    $copied = copyOf($item)->comments()->orderBy('id')->get();
+    expect($copied[0]->sender_type)->toBe(Notification::SENDER_AUTOMATIONS)
+        ->and($copied[0]->user_id)->toBeNull()
+        ->and($copied[0]->text_body)->toBe('Status changed')
+        ->and($copied[1]->resolved_at->toDateTimeString())->toBe('2026-05-06 09:00:00')
+        ->and($copied[1]->resolved_by_id)->toBe($user->id);
+});
+
+test('seen by, notify picks and mentions only choices are copied', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $reader = User::factory()->create();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Read me');
+    BoardItemCommentView::create(['comment_id' => $update->id, 'user_id' => $reader->id]);
+    BoardItemCommentNotify::create(['comment_id' => $update->id, 'user_id' => $reader->id]);
+    BoardItemCommentMentionsOnly::create(['comment_id' => $update->id, 'user_id' => $reader->id]);
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+
+    $copied = copyOf($item)->comments()->sole();
+    expect($copied->views()->pluck('user_id')->all())->toBe([$reader->id])
+        ->and($copied->notifiedUsers()->pluck('user_id')->all())->toBe([$reader->id])
+        ->and($copied->isMentionsOnlyFor($reader->id))->toBeTrue();
+});
+
+test('hundreds of reactions are all copied', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Popular');
+    $fans = User::factory()->count(260)->create();
+    foreach ($fans as $fan) {
+        BoardItemCommentReaction::create(['comment_id' => $update->id, 'user_id' => $fan->id, 'emoji' => '👍']);
+        BoardItemCommentReaction::create(['comment_id' => $update->id, 'user_id' => $fan->id, 'emoji' => '🎉']);
+    }
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+
+    expect(copyOf($item)->comments()->sole()->reactions()->count())->toBe(520);
+});
+
+// ── How the copy shows up on the board ─────────────────────────────────────
+
+test('the copy shows its updates counter and mention flag on the board', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Hey @me');
+    BoardItemCommentMention::create(['comment_id' => $update->id, 'user_id' => $user->id]);
+    attachDuplicateFile($update, 'brief.pdf');
+
+    $copy_id = duplicateRow($user, $board, $item, ['with_updates' => true])
+        ->assertCreated()
+        ->assertJsonPath('items.0.comment_count', 1)
+        ->assertJsonPath('items.0.attachment_count', 1)
+        ->assertJsonPath('items.0.has_viewer_mention', true)
+        ->json('items.0.id');
+
+    $this->actingAs($user, 'api')->getJson("/api/boards/{$board->id}/items/comment-counts")
+        ->assertOk()
+        ->assertJsonPath("data.counts.{$item->id}", 1)
+        ->assertJsonPath("data.counts.{$copy_id}", 1);
+
+    $rows = collect($this->actingAs($user, 'api')->getJson("/api/boards/{$board->id}/items")->assertOk()->json('data'));
+    expect($rows->firstWhere('id', $copy_id)['comment_count'])->toBe(1);
+});
+
+test('the Search box finds the copy through its copied updates', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    createDuplicateUpdate($item, $user, 'Pineapple budget');
+
+    $copy_id = duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated()->json('items.0.id');
+
+    $ids = $this->actingAs($user, 'api')->getJson("/api/boards/{$board->id}/items/update-matches?q=pineapple")->assertOk()->json('data');
+    expect($ids)->toEqualCanonicalizing([$item->id, $copy_id]);
+});
+
+// ── Independence ───────────────────────────────────────────────────────────
+
+test('deleting the original item keeps the copy updates and files', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Survives');
+    attachDuplicateFile($update, 'brief.pdf', 'pdf body');
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+    $copy = copyOf($item);
+
+    $this->actingAs($user, 'api')->deleteJson("/api/boards/{$board->id}/items/{$item->id}")->assertOk();
+    // Remove the original rows for good, the way a cascade would.
+    BoardItemComment::withTrashed()->where('item_id', $item->id)->forceDelete();
+
+    $copied = $copy->comments()->sole();
+    expect($copied->body)->toBe('Survives')
+        ->and(Storage::disk(config('filesystems.app_disk'))->get($copied->attachments()->sole()->file_path))->toBe('pdf body');
+});
+
+test('removing a file from the original keeps the copy file', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Files');
+    $original_file = attachDuplicateFile($update, 'brief.pdf', 'pdf body');
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+    app(CommentAttachmentService::class)->removeByIds($update, collect([$original_file->id]));
+
+    $copied_file = copyOf($item)->comments()->sole()->attachments()->sole();
+    $disk = Storage::disk(config('filesystems.app_disk'));
+    expect($disk->exists($original_file->file_path))->toBeFalse()
+        ->and($disk->get($copied_file->file_path))->toBe('pdf body');
+});
+
+test('liking and reacting on the copy does not touch the original', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Like me');
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertCreated();
+    $copy = copyOf($item);
+    $copied = $copy->comments()->sole();
+
+    $this->actingAs($user, 'api')->postJson("/api/boards/{$board->id}/items/{$copy->id}/comments/{$copied->id}/like")->assertSuccessful();
+    $this->actingAs($user, 'api')->postJson("/api/boards/{$board->id}/items/{$copy->id}/comments/{$copied->id}/reactions", ['emoji' => '🔥'])->assertSuccessful();
+
+    expect($copied->likes()->count())->toBe(1)
+        ->and($update->likes()->count())->toBe(0)
+        ->and($update->reactions()->count())->toBe(0);
+});
+
+// ── Access, validation and retries ─────────────────────────────────────────
+
+test('a workspace viewer cannot duplicate with updates and nothing is copied', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $viewer = User::factory()->create();
+    $board->workspace->users()->attach($viewer->id, ['role' => 'viewer']);
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    createDuplicateUpdate($item, $user, 'Private');
+
+    duplicateRow($viewer, $board, $item, ['with_updates' => true])->assertForbidden();
+
+    expect(BoardItem::count())->toBe(1)
+        ->and(BoardItemComment::count())->toBe(1);
+});
+
+test('invalid duplicate options are rejected', function (array $options, string $field) {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+
+    duplicateRow($user, $board, $item, $options)->assertUnprocessable()->assertJsonValidationErrors($field);
+
+    expect(BoardItem::count())->toBe(1);
+})->with([
+    'with_updates is not a boolean' => [['with_updates' => 'sometimes'], 'with_updates'],
+    'request_key is too long' => [['request_key' => str_repeat('k', 65)], 'request_key'],
+]);
+
+test('the same request key from another user makes its own copy', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $teammate = User::factory()->create();
+    $board->workspace->users()->attach($teammate->id, ['role' => 'member']);
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+
+    $first = duplicateRow($user, $board, $item, ['request_key' => 'same-key'])->assertCreated()->json('items.0.id');
+    $second = duplicateRow($teammate, $board, $item, ['request_key' => 'same-key'])->assertCreated()->json('items.0.id');
+
+    expect($second)->not->toBe($first)
+        ->and(BoardItem::where('name', 'Launch (copy)')->count())->toBe(2);
+});
+
+test('the activity log records the options of a duplicate without updates', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    createDuplicateUpdate($item, $user, 'Left behind');
+
+    $copy_id = duplicateRow($user, $board, $item, ['with_subitems' => false])->assertCreated()->json('items.0.id');
+
+    $meta = BoardActivityLog::where('action', BoardActivityLog::ACTION_ITEM_DUPLICATED)->sole()->meta;
+    expect($meta['copy_item_id'])->toBe($copy_id)
+        ->and($meta['with_subitems'])->toBeFalse()
+        ->and($meta['with_updates'])->toBeFalse()
+        ->and($meta['copied_update_count'])->toBe(0);
+});
+
+// ── Storage failures ───────────────────────────────────────────────────────
+
+test('a failed file copy rolls everything back and removes the files already copied', function () {
+    [$board, $group, $user] = createDuplicateUpdatesBoard();
+    $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch', 'position' => 0]);
+    $update = createDuplicateUpdate($item, $user, 'Files');
+    attachDuplicateFile($update, 'first.pdf');
+    attachDuplicateFile($update, 'second.pdf');
+
+    // The first copy lands on the real fake disk, the second one fails like an S3 outage would.
+    $disk_name = config('filesystems.app_disk');
+    $fake = Storage::disk($disk_name);
+    $copy_calls = 0;
+    $failing = Mockery::mock(FilesystemAdapter::class, [$fake->getDriver(), $fake->getAdapter(), $fake->getConfig()])->makePartial();
+    $failing->shouldReceive('copy')->andReturnUsing(function (string $from, string $to) use ($fake, &$copy_calls) {
+        return ++$copy_calls === 1 ? $fake->copy($from, $to) : false;
+    });
+    Storage::set($disk_name, $failing);
+
+    duplicateRow($user, $board, $item, ['with_updates' => true])->assertServerError();
+
+    expect($copy_calls)->toBe(2)
+        ->and(BoardItem::count())->toBe(1)
+        ->and(BoardItemComment::count())->toBe(1)
+        ->and(BoardItemCommentAttachment::count())->toBe(2)
+        ->and($fake->allFiles(BoardItemUpdateDuplicator::ATTACHMENT_DIRECTORY))->toEqualCanonicalizing([
+            "board-comment-attachments/{$item->id}/first.pdf",
+            "board-comment-attachments/{$item->id}/second.pdf",
+        ]);
 });
