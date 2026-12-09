@@ -3,6 +3,7 @@
 use App\Models\BoardColumn;
 use App\Models\BoardGroup;
 use App\Models\BoardItem;
+use App\Models\BoardTag;
 use App\Models\BoardView;
 use App\Models\Notification;
 use App\Models\User;
@@ -315,4 +316,203 @@ test('text, number and checkbox values from "Is" filters are stored with the new
             ['column_id' => (string) $billable->id, 'condition' => 'is_checked', 'value' => '', 'values' => []],
         ],
     ]))->toBe([$created_id]);
+});
+
+/**
+ * A "Client" Tags column with two board tags, the shape of the client's filter views.
+ *
+ * @return array{0: BoardColumn, 1: BoardTag, 2: BoardTag}
+ */
+function addClientTagsColumn(WorkspaceNavigationItem $board): array
+{
+    $view = BoardView::where('board_id', $board->id)->firstOrFail();
+    $client = BoardColumn::factory()->create([
+        'board_id' => $board->id,
+        'board_view_id' => $view->id,
+        'type' => BoardColumn::TYPE_TAGS,
+        'label' => 'Client',
+    ]);
+    $princess = $board->tags()->create(['label' => 'Princess Cruises', 'color' => '#c4c4c4', 'position' => 0]);
+    $autumn = $board->tags()->create(['label' => 'Autumn', 'color' => '#579bfc', 'position' => 1]);
+
+    return [$client, $princess, $autumn];
+}
+
+function addPrefillColumn(WorkspaceNavigationItem $board, string $type, string $label): BoardColumn
+{
+    $view = BoardView::where('board_id', $board->id)->firstOrFail();
+
+    return BoardColumn::factory()->create([
+        'board_id' => $board->id,
+        'board_view_id' => $view->id,
+        'type' => $type,
+        'label' => $label,
+    ]);
+}
+
+test('a client view item gets the client tag and is still assigned to its creator', function () {
+    [$board, $group, $owner, , , $user] = createFilterPrefillBoard();
+    [$client, $princess] = addClientTagsColumn($board);
+
+    $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'PCL test',
+            'group_id' => $group->id,
+            'values' => [(string) $client->id => [(string) $princess->id]],
+        ])
+        ->assertCreated()
+        ->assertJsonPath("item.values.{$client->id}", [(string) $princess->id])
+        ->assertJsonPath("item.values.{$owner->id}", [(string) $user->id]);
+});
+
+test('an item tagged with one client never shows in another client view', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    [$client, $princess, $autumn] = addClientTagsColumn($board);
+
+    $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'PCL test',
+            'group_id' => $group->id,
+            'values' => [(string) $client->id => [(string) $princess->id]],
+        ])
+        ->assertCreated();
+
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_rows' => [['column_id' => (string) $client->id, 'condition' => 'is', 'value' => '', 'values' => [(string) $autumn->id]]],
+    ]))->toBe([]);
+});
+
+test('a client view quick pick matches the tagged item', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    [$client, $princess] = addClientTagsColumn($board);
+
+    $created_id = $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'PCL test',
+            'group_id' => $group->id,
+            'values' => [(string) $client->id => [(string) $princess->id]],
+        ])
+        ->assertCreated()
+        ->json('item.id');
+
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'quick_filter_selections' => [(string) $client->id => [(string) $princess->id]],
+    ]))->toBe([$created_id]);
+});
+
+test('an item created without the client tag is left out of the client view', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    [$client, $princess] = addClientTagsColumn($board);
+
+    $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", ['name' => 'PCL test', 'group_id' => $group->id])
+        ->assertCreated();
+
+    // This is the case the row hold and its Keep pin cover on the frontend.
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_rows' => [['column_id' => (string) $client->id, 'condition' => 'is', 'value' => '', 'values' => [(string) $princess->id]]],
+    ]))->toBe([]);
+});
+
+test('a client tag for a Client column the creator may not edit refuses the whole item', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    [$client, $princess] = addClientTagsColumn($board);
+    $allowed = User::factory()->create();
+    addBoardMembers($board, $allowed);
+    $client->update(['edit_restriction' => ['user_ids' => [$allowed->id], 'team_ids' => []]]);
+
+    $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'PCL test',
+            'group_id' => $group->id,
+            'values' => [(string) $client->id => [(string) $princess->id]],
+        ])
+        ->assertForbidden();
+
+    expect(BoardItem::where('board_id', $board->id)->where('name', 'PCL test')->exists())->toBeFalse();
+});
+
+test('an exact date from a date filter is stored and matches that filter', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    $due = addPrefillColumn($board, BoardColumn::TYPE_DATE, 'Due');
+    $board->items()->create(['group_id' => $group->id, 'name' => 'No date', 'position' => 0]);
+
+    $created_id = $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'New item',
+            'group_id' => $group->id,
+            'values' => [(string) $due->id => '2026-12-07'],
+        ])
+        ->assertCreated()
+        ->assertJsonPath("item.values.{$due->id}", '2026-12-07')
+        ->json('item.id');
+
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_rows' => [['column_id' => (string) $due->id, 'condition' => 'is', 'value' => '2026-12-07', 'values' => []]],
+    ]))->toBe([$created_id]);
+    // The listing runs with today = 2026-12-07, so a "today" rule matches the same item.
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_rows' => [['column_id' => (string) $due->id, 'condition' => 'is', 'value' => 'today', 'values' => []]],
+    ]))->toBe([$created_id]);
+});
+
+test('a rating from a rating filter is stored and matches that filter', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    $rating = addPrefillColumn($board, BoardColumn::TYPE_RATING, 'Score');
+
+    $created_id = $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'New item',
+            'group_id' => $group->id,
+            'values' => [(string) $rating->id => 4],
+        ])
+        ->assertCreated()
+        ->json('item.id');
+
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_rows' => [['column_id' => (string) $rating->id, 'condition' => 'equals', 'value' => '4', 'values' => []]],
+    ]))->toBe([$created_id]);
+});
+
+test('long text and email values from "Is" filters are stored and match those filters', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    $notes = addPrefillColumn($board, BoardColumn::TYPE_LONG_TEXT, 'Notes');
+    $email = addPrefillColumn($board, BoardColumn::TYPE_EMAIL, 'Contact');
+
+    $created_id = $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'New item',
+            'group_id' => $group->id,
+            'values' => [(string) $notes->id => 'Weekly planning', (string) $email->id => 'client@example.com'],
+        ])
+        ->assertCreated()
+        ->json('item.id');
+
+    expect(filterPrefillVisibleIds($this, $board, $user, [
+        'advanced_filter_operator' => 'and',
+        'advanced_filter_rows' => [
+            ['column_id' => (string) $notes->id, 'condition' => 'is', 'value' => 'Weekly planning', 'values' => []],
+            ['column_id' => (string) $email->id, 'condition' => 'is', 'value' => 'client@example.com', 'values' => []],
+        ],
+    ]))->toBe([$created_id]);
+});
+
+test('a client tag prefilled under "Create below" lands right under the reference row', function () {
+    [$board, $group, , , , $user] = createFilterPrefillBoard();
+    [$client, $princess] = addClientTagsColumn($board);
+    $reference = $board->items()->create(['group_id' => $group->id, 'name' => 'Reference', 'position' => 0]);
+    $reference->values()->create(['column_id' => $client->id, 'value' => [(string) $princess->id]]);
+    $after = $board->items()->create(['group_id' => $group->id, 'name' => 'After', 'position' => 1]);
+
+    $this->actingAs($user, 'api')
+        ->postJson("/api/boards/{$board->id}/items", [
+            'name' => 'PCL test',
+            'after_item_id' => $reference->id,
+            'values' => [(string) $client->id => [(string) $princess->id]],
+        ])
+        ->assertCreated()
+        ->assertJsonPath('item.position', 1)
+        ->assertJsonPath("item.values.{$client->id}", [(string) $princess->id]);
+
+    expect(BoardItem::find($after->id)->position)->toBe(2);
 });
