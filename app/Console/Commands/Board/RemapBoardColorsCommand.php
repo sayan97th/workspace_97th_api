@@ -20,6 +20,11 @@ use Illuminate\Console\Command;
  * of the two being required so a run never touches every board by accident,
  * `--only=*` (only these record types) and `--dry-run` (list the changes, write nothing). Writes use `saveQuietly()`,
  * so no activity log entries or broadcasts are produced.
+ *
+ * `--all` touches every board in the database, so before writing it previews the
+ * run (the same counts `--dry-run` prints) and asks for confirmation, No being the
+ * default. `--force` skips the question for scripts; without it a non interactive
+ * run takes the default answer and writes nothing.
  */
 abstract class RemapBoardColorsCommand extends Command
 {
@@ -32,11 +37,15 @@ abstract class RemapBoardColorsCommand extends Command
     /** The options every remap command shares, appended to each subclass's own signature line. */
     protected const SHARED_OPTIONS = '
         {--board=* : Only these board ids, the number at the end of the board URL}
-        {--all : Every board and every sidebar folder}
+        {--all : Every board and every sidebar folder, asks for confirmation before writing}
+        {--force : Skip the confirmation question of --all}
         {--only=* : Only these record types: options, buttons, tags, groups, folders}
         {--dry-run : Print what would change without writing to the database}';
 
     private bool $is_dry_run = false;
+
+    /** True during the preview pass of `--all`, before the confirmation question. */
+    private bool $is_previewing = false;
 
     /** @var array<int, string> */
     private array $record_types = self::RECORD_TYPES;
@@ -76,6 +85,59 @@ abstract class RemapBoardColorsCommand extends Command
         }
 
         $this->record_types = $only === [] ? self::RECORD_TYPES : $only;
+
+        if ($is_all && ! $this->is_dry_run && ! $this->option('force')) {
+            return $this->runAllAfterConfirmation();
+        }
+
+        $this->remapRecords($board_ids);
+        $this->printSummary();
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Previews an `--all` run, then writes it only when the person confirms. The
+     * preview lists every change only with -v, a whole database can be thousands of lines.
+     */
+    private function runAllAfterConfirmation(): int
+    {
+        $this->is_dry_run = true;
+        $this->is_previewing = true;
+        $this->line('Preview of every board and folder, nothing is written yet:');
+        $this->remapRecords([]);
+        $this->is_previewing = false;
+        $this->printSummary(is_preview: true);
+
+        $total_changes = array_sum($this->changed_counts);
+        if ($total_changes === 0) {
+            $this->info('Every saved color is already up to date, nothing to change.');
+
+            return self::SUCCESS;
+        }
+
+        $is_confirmed = $this->confirm("Apply these {$total_changes} color changes to every board and folder?", false);
+        if (! $is_confirmed) {
+            $this->comment('Cancelled, nothing was written.');
+
+            return self::SUCCESS;
+        }
+
+        $this->is_dry_run = false;
+        $this->remapRecords([]);
+        $this->printSummary();
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * One pass over every record type the run covers. Counts start at zero each
+     * time, so the preview and the real write of `--all` report on their own.
+     *
+     * @param  array<int, int>  $board_ids
+     */
+    private function remapRecords(array $board_ids): void
+    {
         $this->changed_counts = array_fill_keys($this->record_types, 0);
 
         if ($this->wants('options') || $this->wants('buttons')) {
@@ -90,17 +152,19 @@ abstract class RemapBoardColorsCommand extends Command
         if ($this->wants('folders') && $board_ids === []) {
             $this->remapFolders();
         }
+    }
 
+    /** The per record type count table, plus the dry run note when nothing was written. */
+    private function printSummary(bool $is_preview = false): void
+    {
         $this->table(
             ['Record', $this->is_dry_run ? 'Would change' : 'Changed'],
             collect($this->changed_counts)->map(fn (int $count, string $record) => [$record, $count])->values()->all()
         );
 
-        if ($this->is_dry_run) {
+        if ($this->is_dry_run && ! $is_preview) {
             $this->comment('Dry run, nothing was written.');
         }
-
-        return self::SUCCESS;
     }
 
     private function wants(string $record_type): bool
@@ -224,7 +288,7 @@ abstract class RemapBoardColorsCommand extends Command
 
     private function report(string $record, string $from, string $to): void
     {
-        if ($this->output->isVerbose() || $this->is_dry_run) {
+        if ($this->output->isVerbose() || ($this->is_dry_run && ! $this->is_previewing)) {
             $this->line("  {$record}: {$from} -> {$to}");
         }
     }

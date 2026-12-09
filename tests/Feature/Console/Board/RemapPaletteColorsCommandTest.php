@@ -27,7 +27,7 @@ beforeEach(function () {
 });
 
 test('Tonk colors roll back to the original palette, other colors stay', function () {
-    $this->artisan('board:remap-palette-colors', ['--all' => true])->assertSuccessful();
+    $this->artisan('board:remap-palette-colors', ['--all' => true, '--force' => true])->assertSuccessful();
 
     expect(collect($this->status->fresh()->config['options'])->pluck('color')->all())
         ->toBe([ColorPalette::GREEN, ColorPalette::RED, '#fdab3d'])

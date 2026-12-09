@@ -6,6 +6,7 @@ use App\Models\Workspace;
 use App\Models\WorkspaceNavigationItem;
 use App\Support\ColorPalette;
 use App\Support\TonkPalette;
+use Illuminate\Support\Facades\Artisan;
 
 beforeEach(function () {
     $workspace = Workspace::factory()->create();
@@ -39,7 +40,7 @@ beforeEach(function () {
 });
 
 test('known colors move onto Tonk\'s palette, custom and Tonk colors stay', function () {
-    $this->artisan('board:apply-tonk-colors', ['--all' => true])->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--force' => true])->assertSuccessful();
 
     expect(collect($this->status->fresh()->config['options'])->pluck('color')->all())
         ->toBe([TonkPalette::GREEN, TonkPalette::MOSS, '#123456', TonkPalette::TEAL])
@@ -50,7 +51,7 @@ test('known colors move onto Tonk\'s palette, custom and Tonk colors stay', func
 });
 
 test('running it twice changes nothing the second time', function () {
-    $this->artisan('board:apply-tonk-colors', ['--all' => true])->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--force' => true])->assertSuccessful();
     $config = $this->status->fresh()->config;
 
     $this->artisan('board:apply-tonk-colors', ['--all' => true, '--dry-run' => true])
@@ -60,8 +61,8 @@ test('running it twice changes nothing the second time', function () {
 });
 
 test('the rollback command restores what apply changed', function () {
-    $this->artisan('board:apply-tonk-colors', ['--all' => true])->assertSuccessful();
-    $this->artisan('board:remap-palette-colors', ['--all' => true])->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--force' => true])->assertSuccessful();
+    $this->artisan('board:remap-palette-colors', ['--all' => true, '--force' => true])->assertSuccessful();
 
     expect(collect($this->status->fresh()->config['options'])->pluck('color')->all())
         ->toBe([ColorPalette::GREEN, ColorPalette::FOREST, '#123456', ColorPalette::OCEAN])
@@ -78,7 +79,7 @@ test('a dry run writes nothing', function () {
 });
 
 test('--only limits the run to the given record types', function () {
-    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--only' => ['tags', 'groups']])->assertSuccessful();
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--force' => true, '--only' => ['tags', 'groups']])->assertSuccessful();
 
     expect($this->tag->fresh()->color)->toBe(TonkPalette::RED)
         ->and($this->group->fresh()->accent_color)->toBe(TonkPalette::BLUE)
@@ -120,4 +121,53 @@ test('--board and --all together are refused', function () {
     $this->artisan('board:apply-tonk-colors', ['--board' => [$this->board->id], '--all' => true])
         ->expectsOutputToContain('Use either --board or --all, not both.')
         ->assertExitCode(2);
+});
+
+test('--all previews the changes and writes them once confirmed', function () {
+    $this->artisan('board:apply-tonk-colors', ['--all' => true])
+        ->expectsOutputToContain('Preview of every board and folder, nothing is written yet')
+        ->expectsTable(['Record', 'Would change'], [['options', 2], ['buttons', 1], ['tags', 1], ['groups', 1], ['folders', 1]])
+        ->expectsConfirmation('Apply these 6 color changes to every board and folder?', 'yes')
+        ->expectsTable(['Record', 'Changed'], [['options', 2], ['buttons', 1], ['tags', 1], ['groups', 1], ['folders', 1]])
+        ->assertSuccessful();
+
+    expect($this->tag->fresh()->color)->toBe(TonkPalette::RED)
+        ->and($this->folder->fresh()->color)->toBe(TonkPalette::GREEN);
+});
+
+test('--all writes nothing when the confirmation is declined', function () {
+    $this->artisan('board:apply-tonk-colors', ['--all' => true])
+        ->expectsConfirmation('Apply these 6 color changes to every board and folder?', 'no')
+        ->expectsOutputToContain('Cancelled, nothing was written.')
+        ->assertSuccessful();
+
+    expect($this->tag->fresh()->color)->toBe(ColorPalette::RED)
+        ->and($this->group->fresh()->accent_color)->toBe('#579bfc')
+        ->and($this->folder->fresh()->color)->toBe('#00c875');
+});
+
+test('--all does not ask when every color is already up to date', function () {
+    $this->artisan('board:apply-tonk-colors', ['--all' => true, '--force' => true])->assertSuccessful();
+
+    $this->artisan('board:apply-tonk-colors', ['--all' => true])
+        ->expectsOutputToContain('Every saved color is already up to date, nothing to change.')
+        ->doesntExpectOutputToContain('Apply these')
+        ->assertSuccessful();
+});
+
+test('--all without an answer, like a non interactive run, writes nothing', function () {
+    // Artisan::call never answers questions, so confirm() falls back to its default, No.
+    $exit_code = Artisan::call('board:apply-tonk-colors', ['--all' => true, '--no-interaction' => true]);
+
+    expect($exit_code)->toBe(0)
+        ->and(Artisan::output())->toContain('Cancelled, nothing was written.')
+        ->and($this->tag->fresh()->color)->toBe(ColorPalette::RED);
+});
+
+test('--board does not ask for confirmation', function () {
+    $this->artisan('board:apply-tonk-colors', ['--board' => [$this->board->id]])
+        ->doesntExpectOutputToContain('Apply these')
+        ->assertSuccessful();
+
+    expect($this->tag->fresh()->color)->toBe(TonkPalette::RED);
 });

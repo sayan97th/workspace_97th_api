@@ -13,6 +13,8 @@ use App\Support\TonkPalette;
  */
 // php artisan board:apply-tonk-colors --board=4767811559 --dry-run
 // php artisan board:apply-tonk-colors --all --dry-run
+// php artisan board:apply-tonk-colors --all          (previews, then asks before writing)
+// php artisan board:apply-tonk-colors --all --force  (no question, for scripts)
 class ApplyTonkColorsCommand extends RemapBoardColorsCommand
 {
     protected $signature = 'board:apply-tonk-colors'.self::SHARED_OPTIONS;
