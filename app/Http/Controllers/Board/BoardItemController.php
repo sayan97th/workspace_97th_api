@@ -21,6 +21,7 @@ use App\Models\BoardGroup;
 use App\Models\BoardItem;
 use App\Models\BoardItemRecurrence;
 use App\Models\BoardItemValue;
+use App\Models\User;
 use App\Models\WorkspaceNavigationItem;
 use App\Services\Board\BoardActivityLogger;
 use App\Services\Board\BoardAutomationService;
@@ -29,6 +30,7 @@ use App\Services\Board\BoardItemActivityService;
 use App\Services\Board\BoardItemCommentCounter;
 use App\Services\Board\BoardItemFilterService;
 use App\Services\Board\BoardItemScopeConversionService;
+use App\Services\Board\BoardItemUpdateDuplicator;
 use App\Services\Board\BoardItemValueService;
 use App\Services\Board\BoardPeopleAutoAssigner;
 use App\Services\Board\BoardViewResolver;
@@ -40,12 +42,16 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class BoardItemController extends Controller
 {
     /** The largest page `index()` serves, see its `limit` parameter. */
     private const MAX_ITEMS_PAGE_SIZE = 500;
+
+    /** How long a duplicate's `request_key` keeps answering with the copies it made. */
+    private const DUPLICATE_REPLAY_MINUTES = 10;
 
     public function __construct(
         private readonly BoardItemFilterService $filter_service,
@@ -59,6 +65,7 @@ class BoardItemController extends Controller
         private readonly BoardItemActivityService $activity_service,
         private readonly BoardActivityLogger $activity_logger,
         private readonly BoardPeopleAutoAssigner $people_auto_assigner,
+        private readonly BoardItemUpdateDuplicator $update_duplicator,
     ) {}
 
     /**
@@ -118,16 +125,7 @@ class BoardItemController extends Controller
             ])
             // Blue chat bubble on rows where the viewer is tagged, see BoardItem::scopeWithViewerMention().
             ->withViewerMention($viewer_id)
-            ->withCount([
-                // Scheduled updates are invisible until they go live, so they do not count yet,
-                // same as BoardItemCommentCounter which keeps this number live.
-                'comments' => fn ($q) => $q->visibleNow(),
-                'commentAttachments',
-                'attachments',
-                'checklistItems as checklist_total_count',
-                'checklistItems as checklist_done_count' => fn ($q) => $q->where('is_done', true),
-                'children as subitem_count' => fn ($q) => $q->where('is_archived', false),
-            ])
+            ->withCount($this->rowCounts())
             ->orderBy('group_id')->orderBy('position');
 
         $query = $this->filter_service->applySearch($query, $request->query('search'));
@@ -629,41 +627,135 @@ class BoardItemController extends Controller
      * POST /api/boards/{item}/items/duplicate
      *
      * Selection action bar's "Duplicate" (and the row menu's own single-item
-     * "Duplicate") — copies each given item's name, description and column
-     * values into its own original group, appended after that group's
-     * existing rows. Also deep-copies the item's entire subitem subtree by
-     * default (each descendant keeps its own name/description/values),
-     * matching Monday's own "duplicating an item duplicates its subitems"
-     * behavior — pass `with_subitems: false` to copy just the item itself.
+     * "Duplicate"), copies each given item's name, description, column values
+     * and checklist into its own original group, appended after that group's
+     * existing rows. Options, like monday.com's Duplicate menu:
+     * - `with_subitems` (default true) deep-copies the subitem subtree, each
+     *   descendant keeping its own name/description/values.
+     * - `with_updates` (default false) also copies the updates, replies,
+     *   files and reactions of every copied item and subitem, see
+     *   {@see BoardItemUpdateDuplicator}. Authors and dates stay the original
+     *   ones; who made the copy is recorded in the board activity log.
+     *
+     * Every copy is made in one transaction, so a failure never leaves a
+     * duplicate with half of its conversation. A retried request carrying
+     * the same `request_key` gets the copies of the first one back.
      */
     public function bulkDuplicate(BulkBoardItemsRequest $request, WorkspaceNavigationItem $item): JsonResponse
     {
         BoardEditGate::authorizeContent($item, $request->user());
 
-        $originals = $item->items()->with(['values', 'childrenRecursive'])->whereIn('id', $request->validated()['item_ids'])->get();
+        $validated = $request->validated();
+        $user = $request->user();
+        $item_ids = $validated['item_ids'];
         $with_subitems = $request->boolean('with_subitems', true);
+        $with_updates = $request->boolean('with_updates');
+        $request_key = $validated['request_key'] ?? null;
 
-        $duplicates = $originals->map(function (BoardItem $original) use ($item, $request, $with_subitems) {
+        $duplicate = fn (): array => $this->duplicateItems($item, $item_ids, $with_subitems, $with_updates, $user);
+
+        if ($request_key === null) {
+            $copy_ids = $duplicate();
+        } else {
+            $replay_key = "board-item-duplicate:{$item->id}:{$user->id}:{$request_key}";
+            // The lock holds a retry that arrives while the first request still runs, then it reads its copies.
+            $copy_ids = Cache::lock("{$replay_key}:lock", 120)->block(60, function () use ($replay_key, $duplicate) {
+                $cached_ids = Cache::get($replay_key);
+                if (is_array($cached_ids)) {
+                    return $cached_ids;
+                }
+
+                $copy_ids = $duplicate();
+                Cache::put($replay_key, $copy_ids, now()->addMinutes(self::DUPLICATE_REPLAY_MINUTES));
+
+                return $copy_ids;
+            });
+        }
+
+        return response()->json([
+            'message' => 'Items duplicated successfully.',
+            'items' => BoardItemResource::collection($this->duplicatedRows($item, $copy_ids, $user->id)),
+        ], 201);
+    }
+
+    /**
+     * Copies every item of `$item_ids` in a single transaction and returns the
+     * copies' ids in the same order as the originals.
+     *
+     * @param  array<int, int|string>  $item_ids
+     * @return array<int, int>
+     */
+    private function duplicateItems(WorkspaceNavigationItem $item, array $item_ids, bool $with_subitems, bool $with_updates, User $user): array
+    {
+        $originals = $item->items()->with(['values', 'childrenRecursive'])->whereIn('id', $item_ids)->orderBy('id')->get();
+
+        return $this->update_duplicator->transaction(fn () => $originals->map(function (BoardItem $original) use ($item, $with_subitems, $with_updates, $user) {
+            $copied_update_count = 0;
             $copy = $this->copySubtree(
                 $item,
                 $original,
                 $original->group_id,
                 $original->parent_id,
                 $this->nextPosition($item, $original->group_id, $original->parent_id),
-                $with_subitems
+                $with_subitems,
+                $with_updates,
+                $copied_update_count,
             );
 
-            $this->activity_logger->logItem($item, $request->user(), BoardActivityLog::ACTION_ITEM_DUPLICATED, 'Duplicated', $original, [
+            $this->activity_logger->logItem($item, $user, BoardActivityLog::ACTION_ITEM_DUPLICATED, 'Duplicated', $original, [
                 'copy_item_id' => $copy->id,
+                'with_subitems' => $with_subitems,
+                'with_updates' => $with_updates,
+                'copied_update_count' => $copied_update_count,
             ]);
 
-            return $copy;
-        });
+            return $copy->id;
+        })->all());
+    }
 
-        return response()->json([
-            'message' => 'Items duplicated successfully.',
-            'items' => BoardItemResource::collection($duplicates),
-        ], 201);
+    /**
+     * The copies as the board table renders them, with the same counters and
+     * mention flag as {@see index()}, so a duplicate with updates shows its
+     * updates counter straight away. Archived or deleted copies (a replayed
+     * request after someone removed one) are simply left out.
+     *
+     * @param  array<int, int>  $copy_ids
+     * @return Collection<int, BoardItem>
+     */
+    private function duplicatedRows(WorkspaceNavigationItem $item, array $copy_ids, int $viewer_id): Collection
+    {
+        $order = array_flip($copy_ids);
+
+        return $item->items()
+            ->whereIn('id', $copy_ids)
+            ->with([
+                'values',
+                'childrenRecursive' => fn ($q) => $q->where('is_archived', false)->withViewerMention($viewer_id)->withCount($this->rowCounts()),
+            ])
+            ->withViewerMention($viewer_id)
+            ->withCount($this->rowCounts())
+            ->get()
+            ->sortBy(fn (BoardItem $copy) => $order[$copy->id] ?? PHP_INT_MAX)
+            ->values();
+    }
+
+    /**
+     * Counters every rendered row carries: updates, files, checklist and subitems.
+     *
+     * @return array<int|string, mixed>
+     */
+    private function rowCounts(): array
+    {
+        return [
+            // Scheduled updates are invisible until they go live, so they do not count yet,
+            // same as BoardItemCommentCounter which keeps this number live.
+            'comments' => fn ($q) => $q->visibleNow(),
+            'commentAttachments',
+            'attachments',
+            'checklistItems as checklist_total_count',
+            'checklistItems as checklist_done_count' => fn ($q) => $q->where('is_done', true),
+            'children as subitem_count' => fn ($q) => $q->where('is_archived', false),
+        ];
     }
 
     /**
@@ -974,9 +1066,19 @@ class BoardItemController extends Controller
      * parent for the copy (`null` for a root); the "(copy)" suffix is only
      * appended when the copy stays a sibling of the original (i.e. this is
      * the top of the duplicate operation, not a recursive descendant copy).
+     * With `$with_updates`, every copied row also gets its conversation, and
+     * `$copied_update_count` adds up how many updates and replies were copied.
      */
-    private function copySubtree(WorkspaceNavigationItem $item, BoardItem $original, int $group_id, ?int $parent_id, int $position, bool $with_children = true): BoardItem
-    {
+    private function copySubtree(
+        WorkspaceNavigationItem $item,
+        BoardItem $original,
+        int $group_id,
+        ?int $parent_id,
+        int $position,
+        bool $with_children = true,
+        bool $with_updates = false,
+        int &$copied_update_count = 0,
+    ): BoardItem {
         $copy = $item->items()->create([
             'group_id' => $group_id,
             'parent_id' => $parent_id,
@@ -1010,9 +1112,18 @@ class BoardItemController extends Controller
 
         $this->assignAutoNumberValues($copy, $scope);
 
+        // The item's own checklist (the Kanban card's "done/total" badge) is item content, like its values.
+        foreach ($original->checklistItems as $checklist_item) {
+            $copy->checklistItems()->create($checklist_item->only(['label', 'is_done', 'position']));
+        }
+
+        if ($with_updates) {
+            $copied_update_count += $this->update_duplicator->duplicate($original, $copy);
+        }
+
         if ($with_children) {
             foreach ($original->childrenRecursive->where('is_archived', false) as $child) {
-                $this->copySubtree($item, $child, $group_id, $copy->id, $child->position);
+                $this->copySubtree($item, $child, $group_id, $copy->id, $child->position, true, $with_updates, $copied_update_count);
             }
         }
 
