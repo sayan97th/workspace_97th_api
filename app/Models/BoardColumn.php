@@ -361,18 +361,20 @@ class BoardColumn extends Model
     }
 
     /** Column types whose `config.options[].color` are labels drawn in a color. */
-    public const LABEL_OPTION_TYPES = [self::TYPE_STATUS, self::TYPE_LABEL, self::TYPE_DROPDOWN];
+    public const LABEL_OPTION_TYPES = [self::TYPE_STATUS, self::TYPE_LABEL, self::TYPE_DROPDOWN, self::TYPE_TAGS];
 
     /**
      * Every label on the site uses Tonk's palette, like monday.com's fixed label
-     * colors: whatever path saves a Status, Label or Dropdown column (the column
-     * menu, Edit Labels, imports, automations), its option colors are snapped onto
-     * {@see TonkPalette} first.
+     * colors: whatever path saves a column with options (the column menu, Edit
+     * Labels, imports, automations), its option colors are snapped onto
+     * {@see TonkPalette} first. Any type is covered, not only
+     * {@see LABEL_OPTION_TYPES}, because a column changed to People or Text keeps
+     * its options and shows them again when it is changed back.
      */
     protected static function booted(): void
     {
         static::saving(function (BoardColumn $column) {
-            if (! in_array($column->type, self::LABEL_OPTION_TYPES, true) || ! $column->isDirty('config')) {
+            if (! $column->isDirty('config') && ! $column->isDirty('type')) {
                 return;
             }
             $config = $column->config;

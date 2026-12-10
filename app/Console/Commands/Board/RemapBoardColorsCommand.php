@@ -10,7 +10,7 @@ use Illuminate\Console\Command;
 
 /**
  * Shared engine of the color remap commands: walks every saved color a person
- * picks (Status, Label and Dropdown options, Button columns, board tags, group
+ * picks (Status, Label, Dropdown and Tags options, Button columns, board tags, group
  * colors and sidebar folder colors) and replaces the ones {@see remappedColor()}
  * maps, leaving every other color alone so a second run changes nothing. Each
  * command only says which palette it moves colors to.
@@ -32,7 +32,7 @@ abstract class RemapBoardColorsCommand extends Command
     protected const RECORD_TYPES = ['options', 'buttons', 'tags', 'groups', 'folders'];
 
     /** Column types whose `config.options[].color` a person picks. */
-    private const OPTION_COLUMN_TYPES = [BoardColumn::TYPE_STATUS, BoardColumn::TYPE_LABEL, BoardColumn::TYPE_DROPDOWN];
+    private const OPTION_COLUMN_TYPES = BoardColumn::LABEL_OPTION_TYPES;
 
     /** The options every remap command shares, appended to each subclass's own signature line. */
     protected const SHARED_OPTIONS = '

@@ -16,7 +16,7 @@ beforeEach(function () {
     ]);
 });
 
-test('Status, Label and Dropdown option colors are saved as Tonk colors, whatever path saves them', function () {
+test('Status, Label, Dropdown and Tags option colors are saved as Tonk colors, whatever path saves them', function () {
     foreach (BoardColumn::LABEL_OPTION_TYPES as $type) {
         $column = BoardColumn::factory()->create([
             'board_id' => $this->board->id,
@@ -45,14 +45,37 @@ test('editing a label color later is snapped too', function () {
     expect($column->fresh()->config['options'][0]['color'])->toBe(TonkPalette::AMBER);
 });
 
-test('other column types keep their config untouched', function () {
+test('options kept on a column of another type are snapped too', function () {
+    $column = BoardColumn::factory()->create([
+        'board_id' => $this->board->id,
+        'type' => BoardColumn::TYPE_PEOPLE,
+        'config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => '#fdab3d']]],
+    ]);
+
+    expect($column->fresh()->config['options'][0]['color'])->toBe(TonkPalette::AMBER);
+});
+
+test('changing a column type snaps the options it brings back', function () {
     $column = BoardColumn::factory()->create([
         'board_id' => $this->board->id,
         'type' => BoardColumn::TYPE_TEXT,
-        'config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => '#123456']]],
+        'config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => TonkPalette::RED]]],
+    ]);
+    BoardColumn::query()->whereKey($column->id)->update(['config' => json_encode(['options' => [['id' => 'a', 'label' => 'A', 'color' => '#e2445c']]])]);
+
+    $column->refresh()->update(['type' => BoardColumn::TYPE_STATUS]);
+
+    expect($column->fresh()->config['options'][0]['color'])->toBe(TonkPalette::RED);
+});
+
+test('columns without options keep their config untouched', function () {
+    $column = BoardColumn::factory()->create([
+        'board_id' => $this->board->id,
+        'type' => BoardColumn::TYPE_TEXT,
+        'config' => ['placeholder' => 'Write here'],
     ]);
 
-    expect($column->fresh()->config['options'][0]['color'])->toBe('#123456');
+    expect($column->fresh()->config)->toBe(['placeholder' => 'Write here']);
 });
 
 test('tags, groups and profile field choices are saved as Tonk colors', function () {
