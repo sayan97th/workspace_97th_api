@@ -680,14 +680,15 @@ class BoardItemController extends Controller
 
     /**
      * Copies every item of `$item_ids` in a single transaction and returns the
-     * copies' ids in the same order as the originals.
+     * copies' ids in the originals' board order (ids are random, so they
+     * cannot order the rows).
      *
      * @param  array<int, int|string>  $item_ids
      * @return array<int, int>
      */
     private function duplicateItems(WorkspaceNavigationItem $item, array $item_ids, bool $with_subitems, bool $with_updates, User $user): array
     {
-        $originals = $item->items()->with(['values', 'childrenRecursive'])->whereIn('id', $item_ids)->orderBy('id')->get();
+        $originals = $item->items()->with(['values', 'childrenRecursive'])->whereIn('id', $item_ids)->orderBy('position')->orderBy('id')->get();
 
         return $this->update_duplicator->transaction(fn () => $originals->map(function (BoardItem $original) use ($item, $with_subitems, $with_updates, $user) {
             $copied_update_count = 0;
