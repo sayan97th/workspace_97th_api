@@ -72,7 +72,7 @@ test('a tag can be recolored and renamed', function () {
         ->patchJson("/api/boards/{$board->id}/tags/{$tag->id}", ['label' => '#renamed', 'color' => '#ff0000'])
         ->assertOk()
         ->assertJsonPath('tag.label', '#renamed')
-        ->assertJsonPath('tag.color', '#e53e2e');
+        ->assertJsonPath('tag.color', '#ff0000');
 });
 
 test('a tag can be deleted', function () {
@@ -201,5 +201,5 @@ test('a shared public tag can be recolored from another board', function () {
     $this->actingAs($user, 'api')
         ->patchJson("/api/boards/{$board->id}/tags/{$tag->id}", ['color' => '#ff0000'])
         ->assertOk()
-        ->assertJsonPath('tag.color', '#e53e2e');
+        ->assertJsonPath('tag.color', '#ff0000');
 });
