@@ -110,8 +110,8 @@ test('recently visited boards carry a preview of the primary view groups', funct
     $primary_view = BoardView::factory()->create(['board_id' => $board->id, 'is_primary' => true]);
     $other_view = BoardView::factory()->create(['board_id' => $board->id, 'is_primary' => false]);
 
-    $planning = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $primary_view->id, 'name' => 'Planning', 'accent_color' => '#579bfc', 'position' => 0]);
-    $shipped = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $primary_view->id, 'name' => 'Shipped', 'accent_color' => '#00c875', 'position' => 1]);
+    $planning = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $primary_view->id, 'name' => 'Planning', 'accent_color' => '#2783c5', 'position' => 0]);
+    $shipped = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $primary_view->id, 'name' => 'Shipped', 'accent_color' => '#60943f', 'position' => 1]);
     BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $primary_view->id, 'name' => 'Old', 'is_archived' => true, 'position' => 2]);
     BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $other_view->id, 'name' => 'Other tab', 'position' => 0]);
 
@@ -127,7 +127,7 @@ test('recently visited boards carry a preview of the primary view groups', funct
         ->assertJsonPath('data.0.preview.item_count', 2)
         ->assertJsonPath('data.0.preview.group_count', 2)
         ->assertJsonPath('data.0.preview.groups.0.name', 'Planning')
-        ->assertJsonPath('data.0.preview.groups.0.color', '#579bfc')
+        ->assertJsonPath('data.0.preview.groups.0.color', '#2783c5')
         ->assertJsonPath('data.0.preview.groups.0.item_count', 2)
         ->assertJsonPath('data.0.preview.groups.1.name', 'Shipped')
         ->assertJsonPath('data.0.preview.groups.1.item_count', 0);
@@ -147,7 +147,7 @@ test('my work lists only the items the user is assigned to, with status and date
         'type' => BoardColumn::TYPE_STATUS,
         'config' => ['options' => [
             ['id' => 'working', 'label' => 'Working on it', 'color' => '#fdab3d'],
-            ['id' => 'done', 'label' => 'Done', 'color' => '#00c875'],
+            ['id' => 'done', 'label' => 'Done', 'color' => '#60943f'],
         ]],
     ]);
     $date = BoardColumn::factory()->create(['board_id' => $board->id, 'board_view_id' => $view_id, 'type' => BoardColumn::TYPE_DATE]);
@@ -236,7 +236,7 @@ test('my work returns the priority, the assignees and the update count of each i
         'type' => BoardColumn::TYPE_STATUS,
         'label' => 'Priority',
         'position' => 1,
-        'config' => ['options' => [['id' => 'low', 'label' => 'Low', 'color' => '#579bfc']]],
+        'config' => ['options' => [['id' => 'low', 'label' => 'Low', 'color' => '#2783c5']]],
     ]);
     $status = BoardColumn::factory()->create([
         'board_id' => $board->id,
@@ -244,7 +244,7 @@ test('my work returns the priority, the assignees and the update count of each i
         'type' => BoardColumn::TYPE_STATUS,
         'label' => 'Status',
         'position' => 2,
-        'config' => ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#00c875']]],
+        'config' => ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#60943f']]],
     ]);
     $item = BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id]);
     $item->values()->createMany([

@@ -7,6 +7,7 @@ use App\Services\Board\BoardDateAutoFiller;
 use App\Services\Board\BoardPeopleAutoAssigner;
 use App\Services\Board\MirrorColumnResolver;
 use App\Support\FormulaReferences;
+use App\Support\TonkPalette;
 use Database\Factories\BoardColumnFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Collection;
@@ -357,6 +358,30 @@ class BoardColumn extends Model
     public function values(): HasMany
     {
         return $this->hasMany(BoardItemValue::class, 'column_id');
+    }
+
+    /** Column types whose `config.options[].color` are labels drawn in a color. */
+    public const LABEL_OPTION_TYPES = [self::TYPE_STATUS, self::TYPE_LABEL, self::TYPE_DROPDOWN];
+
+    /**
+     * Every label on the site uses Tonk's palette, like monday.com's fixed label
+     * colors: whatever path saves a Status, Label or Dropdown column (the column
+     * menu, Edit Labels, imports, automations), its option colors are snapped onto
+     * {@see TonkPalette} first.
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (BoardColumn $column) {
+            if (! in_array($column->type, self::LABEL_OPTION_TYPES, true) || ! $column->isDirty('config')) {
+                return;
+            }
+            $config = $column->config;
+            if (! is_array($config) || ! is_array($config['options'] ?? null)) {
+                return;
+            }
+            $config['options'] = TonkPalette::snapOptionColors($config['options']);
+            $column->config = $config;
+        });
     }
 
     /**

@@ -25,7 +25,7 @@ function createExportBoard(): array
         'parent_id' => null,
         'label' => 'Launch Plan',
     ]);
-    $first_group = BoardGroup::factory()->create(['board_id' => $board->id, 'name' => 'Design', 'position' => 0, 'accent_color' => '#579bfc']);
+    $first_group = BoardGroup::factory()->create(['board_id' => $board->id, 'name' => 'Design', 'position' => 0, 'accent_color' => '#2783c5']);
     $second_group = BoardGroup::factory()->create([
         'board_id' => $board->id,
         'board_view_id' => $first_group->board_view_id,
@@ -77,7 +77,7 @@ test('exporting a board queues a job that writes every column type in a readable
     [$board, $group] = createExportBoard();
     $user = User::factory()->create(['first_name' => 'Ada', 'last_name' => 'Lovelace']);
 
-    $status = exportColumn($board, $group, BoardColumn::TYPE_STATUS, 'Status', 1, ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#00c875']]]);
+    $status = exportColumn($board, $group, BoardColumn::TYPE_STATUS, 'Status', 1, ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#60943f']]]);
     $dropdown = exportColumn($board, $group, BoardColumn::TYPE_DROPDOWN, 'Stack', 2, ['options' => [['id' => 'a', 'label' => 'PHP'], ['id' => 'b', 'label' => 'React']]]);
     $people = exportColumn($board, $group, BoardColumn::TYPE_PEOPLE, 'Owner', 3);
     $date = exportColumn($board, $group, BoardColumn::TYPE_DATE, 'Due', 4);
@@ -124,7 +124,7 @@ test('exporting a board queues a job that writes every column type in a readable
         ->and((string) $row['Spec'])->toBe('Spec doc')
         ->and((string) $row['Approved'])->toBe('Yes');
 
-    expect($sheet->getCell('C2')->getStyle()->getFill()->getStartColor()->getRGB())->toBe('00C875')
+    expect($sheet->getCell('C2')->getStyle()->getFill()->getStartColor()->getRGB())->toBe('60943F')
         ->and($sheet->getCell('J2')->getHyperlink()->getUrl())->toBe('https://example.com/spec');
 });
 

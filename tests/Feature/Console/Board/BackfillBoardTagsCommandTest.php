@@ -5,6 +5,7 @@ use App\Models\BoardGroup;
 use App\Models\BoardTag;
 use App\Models\Workspace;
 use App\Models\WorkspaceNavigationItem;
+use App\Support\TonkPalette;
 
 beforeEach(function () {
     $workspace = Workspace::factory()->create();
@@ -34,7 +35,8 @@ test('legacy tags cells become board tags and keep their ids', function () {
     $design = BoardTag::where('board_id', $this->board->id)->where('label', '#Design')->first();
     $urgent = BoardTag::where('board_id', $this->board->id)->where('label', '#urgent')->first();
 
-    expect($design?->color)->toBe('#a25ddc')
+    // The legacy purple is saved as Tonk's lavender, tags only take Tonk colors.
+    expect($design?->color)->toBe(TonkPalette::LAVENDER)
         ->and($urgent)->not->toBeNull()
         ->and($this->legacy_cell->fresh()->value)->toBe([(string) $design->id, (string) $this->existing_tag->id, (string) $urgent->id])
         ->and($this->clean_cell->fresh()->value)->toBe([(string) $this->existing_tag->id]);

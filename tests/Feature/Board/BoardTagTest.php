@@ -38,12 +38,12 @@ test('a tag can be created and lands at the end of the board list', function () 
 
     $response = $this->actingAs($user, 'api')->postJson("/api/boards/{$board->id}/tags", [
         'label' => '#new-tag',
-        'color' => '#579bfc',
+        'color' => '#2783c5',
     ]);
 
     $response->assertCreated()
         ->assertJsonPath('tag.label', '#new-tag')
-        ->assertJsonPath('tag.color', '#579bfc')
+        ->assertJsonPath('tag.color', '#2783c5')
         ->assertJsonPath('tag.position', 1);
 });
 
@@ -55,11 +55,11 @@ test('a tag label must be unique per board but not across boards', function () {
     BoardTag::factory()->create(['board_id' => $other_board->id, 'label' => '#dup']);
 
     $this->actingAs($user, 'api')
-        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#dup', 'color' => '#579bfc'])
+        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#dup', 'color' => '#2783c5'])
         ->assertUnprocessable();
 
     $this->actingAs($user, 'api')
-        ->postJson("/api/boards/{$other_board->id}/tags", ['label' => '#brand-new', 'color' => '#579bfc'])
+        ->postJson("/api/boards/{$other_board->id}/tags", ['label' => '#brand-new', 'color' => '#2783c5'])
         ->assertCreated();
 });
 
@@ -72,7 +72,7 @@ test('a tag can be recolored and renamed', function () {
         ->patchJson("/api/boards/{$board->id}/tags/{$tag->id}", ['label' => '#renamed', 'color' => '#ff0000'])
         ->assertOk()
         ->assertJsonPath('tag.label', '#renamed')
-        ->assertJsonPath('tag.color', '#ff0000');
+        ->assertJsonPath('tag.color', '#e53e2e');
 });
 
 test('a tag can be deleted', function () {
@@ -111,7 +111,7 @@ test('a workspace viewer cannot create, update, or delete tags', function () {
     $tag = BoardTag::factory()->create(['board_id' => $board->id]);
 
     $this->actingAs($viewer, 'api')
-        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#nope', 'color' => '#579bfc'])
+        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#nope', 'color' => '#2783c5'])
         ->assertForbidden();
 
     $this->actingAs($viewer, 'api')
@@ -174,7 +174,7 @@ test('creating a tag on a main board reuses an existing public tag with the same
     $existing = BoardTag::factory()->create(['board_id' => $other_board->id, 'label' => '#seo']);
 
     $this->actingAs($user, 'api')
-        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#SEO', 'color' => '#579bfc'])
+        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#SEO', 'color' => '#2783c5'])
         ->assertOk()
         ->assertJsonPath('tag.id', $existing->id);
 
@@ -188,7 +188,7 @@ test('a private board creates its own tag even when a public one has the same la
     BoardTag::factory()->create(['board_id' => createTagTestBoard()->id, 'label' => '#seo']);
 
     $this->actingAs($user, 'api')
-        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#seo', 'color' => '#579bfc'])
+        ->postJson("/api/boards/{$board->id}/tags", ['label' => '#seo', 'color' => '#2783c5'])
         ->assertCreated()
         ->assertJsonPath('tag.board_id', $board->id);
 });
@@ -201,5 +201,5 @@ test('a shared public tag can be recolored from another board', function () {
     $this->actingAs($user, 'api')
         ->patchJson("/api/boards/{$board->id}/tags/{$tag->id}", ['color' => '#ff0000'])
         ->assertOk()
-        ->assertJsonPath('tag.color', '#ff0000');
+        ->assertJsonPath('tag.color', '#e53e2e');
 });

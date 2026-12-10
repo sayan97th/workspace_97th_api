@@ -1,0 +1,77 @@
+<?php
+
+use App\Models\BoardColumn;
+use App\Models\BoardGroup;
+use App\Models\UserProfileField;
+use App\Models\Workspace;
+use App\Models\WorkspaceNavigationItem;
+use App\Support\TonkPalette;
+
+beforeEach(function () {
+    $workspace = Workspace::factory()->create();
+    $this->board = WorkspaceNavigationItem::factory()->create([
+        'workspace_id' => $workspace->id,
+        'type' => WorkspaceNavigationItem::TYPE_LEAF,
+        'parent_id' => null,
+    ]);
+});
+
+test('Status, Label and Dropdown option colors are saved as Tonk colors, whatever path saves them', function () {
+    foreach (BoardColumn::LABEL_OPTION_TYPES as $type) {
+        $column = BoardColumn::factory()->create([
+            'board_id' => $this->board->id,
+            'type' => $type,
+            'config' => ['options' => [
+                ['id' => 'done', 'label' => 'Done', 'color' => '#00c875'],
+                ['id' => 'custom', 'label' => 'Custom', 'color' => '#0ba5ec'],
+                ['id' => 'tonk', 'label' => 'Tonk', 'color' => TonkPalette::PLUM],
+            ]],
+        ]);
+
+        expect(collect($column->fresh()->config['options'])->pluck('color')->all())
+            ->toBe([TonkPalette::GREEN, TonkPalette::BLUE, TonkPalette::PLUM]);
+    }
+});
+
+test('editing a label color later is snapped too', function () {
+    $column = BoardColumn::factory()->create([
+        'board_id' => $this->board->id,
+        'type' => BoardColumn::TYPE_STATUS,
+        'config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => TonkPalette::RED]]],
+    ]);
+
+    $column->update(['config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => '#ffcb00']]]]);
+
+    expect($column->fresh()->config['options'][0]['color'])->toBe(TonkPalette::AMBER);
+});
+
+test('other column types keep their config untouched', function () {
+    $column = BoardColumn::factory()->create([
+        'board_id' => $this->board->id,
+        'type' => BoardColumn::TYPE_TEXT,
+        'config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => '#123456']]],
+    ]);
+
+    expect($column->fresh()->config['options'][0]['color'])->toBe('#123456');
+});
+
+test('tags, groups and profile field choices are saved as Tonk colors', function () {
+    $tag = $this->board->tags()->create(['label' => '#seo', 'color' => '#e2445c', 'position' => 0]);
+    $group = BoardGroup::factory()->create(['board_id' => $this->board->id, 'accent_color' => '#579bfc']);
+    $field = UserProfileField::create([
+        'name' => 'Team',
+        'type' => UserProfileField::TYPE_DROPDOWN,
+        'options' => [['id' => 'a', 'label' => 'Design', 'color' => '#a25ddc']],
+        'position' => 0,
+    ]);
+
+    expect($tag->fresh()->color)->toBe(TonkPalette::RED)
+        ->and($group->fresh()->accent_color)->toBe(TonkPalette::BLUE)
+        ->and($field->fresh()->options[0]['color'])->toBe(TonkPalette::LAVENDER);
+});
+
+test('the tags API stores the Tonk color for an off palette pick', function () {
+    $tag = $this->board->tags()->create(['label' => '#ads', 'color' => '#dc7906', 'position' => 0]);
+
+    expect($tag->fresh()->color)->toBe(TonkPalette::ORANGE);
+});

@@ -58,3 +58,31 @@ test('the auto color cycle holds every Tonk color once and wraps around', functi
         ->and(TonkPalette::cycle(18))->toBe(TonkPalette::GREEN)
         ->and(TonkPalette::cycle(-1))->toBe(TonkPalette::CHARCOAL);
 });
+
+test('snap keeps Tonk colors, pairs known colors by meaning and sends any other hex to the closest Tonk color', function () {
+    expect(TonkPalette::snap('#E53E2E'))->toBe(TonkPalette::RED)
+        ->and(TonkPalette::snap('#00c875'))->toBe(TonkPalette::GREEN)
+        ->and(TonkPalette::snap('#dc7906'))->toBe(TonkPalette::ORANGE)
+        ->and(TonkPalette::snap('#0ba5ec'))->toBe(TonkPalette::BLUE)
+        ->and(TonkPalette::snap('#ff00ff'))->toBe(TonkPalette::PLUM)
+        ->and(TonkPalette::snap('#fff'))->toBe(TonkPalette::SLATE)
+        ->and(TonkPalette::snap('#000000'))->toBe(TonkPalette::CHARCOAL)
+        ->and(TonkPalette::snap('not a color'))->toBeNull()
+        ->and(TonkPalette::snap(null))->toBeNull();
+});
+
+test('every snapped color is one of Tonk\'s', function () {
+    foreach (['#123456', '#abcdef', '#7f7f00', '#00ffcc', '#c0ffee', '#5a3fc0'] as $hex) {
+        expect(TonkPalette::snap($hex))->toBeIn(TonkPalette::COLORS);
+    }
+});
+
+test('snapOptionColors moves option colors and leaves options without a color alone', function () {
+    expect(TonkPalette::snapOptionColors([
+        ['id' => 'a', 'label' => 'Done', 'color' => '#00c875'],
+        ['id' => 'b', 'label' => 'No color'],
+    ]))->toBe([
+        ['id' => 'a', 'label' => 'Done', 'color' => TonkPalette::GREEN],
+        ['id' => 'b', 'label' => 'No color'],
+    ]);
+});

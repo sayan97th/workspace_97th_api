@@ -37,7 +37,7 @@ test('a column can be created with a type-specific config', function () {
         'key' => 'status',
         'label' => 'Status',
         'type' => BoardColumn::TYPE_STATUS,
-        'config' => ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#00c875']]],
+        'config' => ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#60943f']]],
     ]);
 
     $response->assertCreated()
@@ -110,29 +110,29 @@ test('a status column\'s labels can be renamed, recolored, given a description, 
         'board_id' => $board->id,
         'type' => BoardColumn::TYPE_STATUS,
         'config' => ['options' => [
-            ['id' => 'done', 'label' => 'Done', 'color' => '#00c875', 'is_active' => true],
-            ['id' => 'stuck', 'label' => 'Stuck', 'color' => '#e2445c', 'is_active' => true],
+            ['id' => 'done', 'label' => 'Done', 'color' => '#60943f', 'is_active' => true],
+            ['id' => 'stuck', 'label' => 'Stuck', 'color' => '#e53e2e', 'is_active' => true],
         ]],
     ]);
 
     // Rename + recolor + describe "done", deactivate "stuck".
     $response = $this->actingAs($user, 'api')->patchJson("/api/boards/{$board->id}/columns/{$column->id}", [
         'config' => ['options' => [
-            ['id' => 'done', 'label' => 'Completed', 'color' => '#037f4c', 'is_active' => true, 'description' => 'Finished and reviewed'],
-            ['id' => 'stuck', 'label' => 'Stuck', 'color' => '#e2445c', 'is_active' => false],
+            ['id' => 'done', 'label' => 'Completed', 'color' => '#567460', 'is_active' => true, 'description' => 'Finished and reviewed'],
+            ['id' => 'stuck', 'label' => 'Stuck', 'color' => '#e53e2e', 'is_active' => false],
         ]],
     ]);
 
     $response->assertOk()
         ->assertJsonPath('column.config.options.0.label', 'Completed')
-        ->assertJsonPath('column.config.options.0.color', '#037f4c')
+        ->assertJsonPath('column.config.options.0.color', '#567460')
         ->assertJsonPath('column.config.options.0.description', 'Finished and reviewed')
         ->assertJsonPath('column.config.options.1.is_active', false);
 
     // Delete "stuck" outright.
     $delete_response = $this->actingAs($user, 'api')->patchJson("/api/boards/{$board->id}/columns/{$column->id}", [
         'config' => ['options' => [
-            ['id' => 'done', 'label' => 'Completed', 'color' => '#037f4c', 'is_active' => true, 'description' => 'Finished and reviewed'],
+            ['id' => 'done', 'label' => 'Completed', 'color' => '#567460', 'is_active' => true, 'description' => 'Finished and reviewed'],
         ]],
     ]);
 
@@ -165,7 +165,7 @@ test('a new option can be appended to a dropdown column inline, from its cell pi
 
     $response = $this->actingAs($user, 'api')->patchJson("/api/boards/{$board->id}/columns/{$column->id}", [
         'config' => ['options' => [
-            ['id' => 'opt_1', 'label' => 'Design', 'color' => '#00c875'],
+            ['id' => 'opt_1', 'label' => 'Design', 'color' => '#60943f'],
         ]],
     ]);
 

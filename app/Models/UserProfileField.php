@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\TonkPalette;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -31,6 +32,16 @@ class UserProfileField extends Model
     public const TYPE_DROPDOWN = 'dropdown';
 
     public const TYPES = [self::TYPE_TEXT, self::TYPE_NUMBER, self::TYPE_DATE, self::TYPE_DROPDOWN];
+
+    /** Dropdown choices are labels, so their colors are always Tonk's ({@see TonkPalette::snapOptionColors()}). */
+    protected static function booted(): void
+    {
+        static::saving(function (UserProfileField $field) {
+            if ($field->isDirty('options') && is_array($field->options)) {
+                $field->options = TonkPalette::snapOptionColors($field->options);
+            }
+        });
+    }
 
     /**
      * @return HasMany<UserProfileFieldValue, $this>

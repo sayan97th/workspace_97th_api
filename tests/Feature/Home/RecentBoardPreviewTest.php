@@ -59,8 +59,8 @@ test('a kanban visit previews its status lanes with real counts', function () {
         'board_view_id' => $kanban->id,
         'type' => BoardColumn::TYPE_STATUS,
         'config' => ['options' => [
-            ['id' => 'todo', 'label' => 'To do', 'color' => '#579bfc'],
-            ['id' => 'done', 'label' => 'Done', 'color' => '#00c875'],
+            ['id' => 'todo', 'label' => 'To do', 'color' => '#2783c5'],
+            ['id' => 'done', 'label' => 'Done', 'color' => '#60943f'],
         ]],
     ]);
     foreach (['todo', 'todo', 'done'] as $option_id) {
@@ -102,7 +102,7 @@ test('a table preview carries sample rows with real status colors', function () 
         'board_id' => $board->id,
         'board_view_id' => $view->id,
         'type' => BoardColumn::TYPE_STATUS,
-        'config' => ['options' => [['id' => 'stuck', 'label' => 'Stuck', 'color' => '#e2445c']]],
+        'config' => ['options' => [['id' => 'stuck', 'label' => 'Stuck', 'color' => '#e53e2e']]],
     ]);
     BoardItem::factory()->create(['board_id' => $board->id, 'group_id' => $group->id])
         ->values()->create(['column_id' => $status->id, 'value' => 'stuck']);
@@ -112,7 +112,7 @@ test('a table preview carries sample rows with real status colors', function () 
     $this->actingAs($user, 'api')->getJson('/api/home/recent-boards')
         ->assertOk()
         ->assertJsonPath('data.0.preview.table.columns.0', 'status')
-        ->assertJsonPath("data.0.preview.table.rows.{$group->id}.0.cells.0.color", '#e2445c');
+        ->assertJsonPath("data.0.preview.table.rows.{$group->id}.0.cells.0.color", '#e53e2e');
 });
 
 test('a doc previews its outline', function () {
@@ -146,8 +146,8 @@ test('a chart preview is added up once, and again only after the board changes',
         'board_view_id' => $table->id,
         'type' => BoardColumn::TYPE_STATUS,
         'config' => ['options' => [
-            ['id' => 'todo', 'label' => 'To do', 'color' => '#579bfc'],
-            ['id' => 'done', 'label' => 'Done', 'color' => '#00c875'],
+            ['id' => 'todo', 'label' => 'To do', 'color' => '#2783c5'],
+            ['id' => 'done', 'label' => 'Done', 'color' => '#60943f'],
         ]],
     ]);
     foreach (['todo', 'todo', 'done'] as $option_id) {

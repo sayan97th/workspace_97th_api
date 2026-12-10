@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\TonkPalette;
 use Database\Factories\BoardTagFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -30,6 +31,16 @@ class BoardTag extends Model
 {
     /** @use HasFactory<BoardTagFactory> */
     use HasFactory;
+
+    /** Tags are labels too, so their color is always one of Tonk's ({@see TonkPalette::snap()}). */
+    protected static function booted(): void
+    {
+        static::saving(function (BoardTag $tag) {
+            if ($tag->isDirty('color')) {
+                $tag->color = TonkPalette::snap($tag->color) ?? TonkPalette::SLATE;
+            }
+        });
+    }
 
     /**
      * The board (navigation leaf) this tag belongs to.

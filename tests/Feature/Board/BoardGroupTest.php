@@ -35,10 +35,10 @@ test('a group can be created on a board', function () {
     $board = createGroupTestBoard();
 
     $this->actingAs($user, 'api')
-        ->postJson("/api/boards/{$board->id}/groups", ['name' => 'Backlog', 'accent_color' => '#579bfc'])
+        ->postJson("/api/boards/{$board->id}/groups", ['name' => 'Backlog', 'accent_color' => '#2783c5'])
         ->assertCreated()
         ->assertJsonPath('group.name', 'Backlog')
-        ->assertJsonPath('group.accent_color', '#579bfc');
+        ->assertJsonPath('group.accent_color', '#2783c5');
 
     $this->assertDatabaseHas('board_groups', ['board_id' => $board->id, 'name' => 'Backlog']);
 });
@@ -136,14 +136,14 @@ test('deleting a group cascades to its items', function () {
 test('a group can be duplicated without its items', function () {
     $user = User::factory()->create();
     $board = createGroupTestBoard();
-    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'name' => 'Backlog', 'accent_color' => '#579bfc']);
+    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'name' => 'Backlog', 'accent_color' => '#2783c5']);
     $item = $board->items()->create(['group_id' => $group->id, 'name' => 'Task 1', 'position' => 0]);
 
     $response = $this->actingAs($user, 'api')->postJson("/api/boards/{$board->id}/groups/{$group->id}/duplicate");
 
     $response->assertCreated()
         ->assertJsonPath('group.name', 'Backlog copy')
-        ->assertJsonPath('group.accent_color', '#579bfc');
+        ->assertJsonPath('group.accent_color', '#2783c5');
     $copy_id = $response->json('group.id');
     expect($copy_id)->not->toBe($group->id);
     $this->assertDatabaseCount('board_items', 1);

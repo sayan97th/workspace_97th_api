@@ -22,7 +22,7 @@ function activityLogBoard(): array
     $workspace = Workspace::factory()->create();
     $board = WorkspaceNavigationItem::factory()->create(['workspace_id' => $workspace->id, 'type' => WorkspaceNavigationItem::TYPE_LEAF, 'parent_id' => null, 'label' => 'Launch plan']);
     $view = BoardView::factory()->create(['board_id' => $board->id, 'is_primary' => true]);
-    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'name' => 'To do', 'accent_color' => '#579bfc']);
+    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'name' => 'To do', 'accent_color' => '#2783c5']);
     $status = BoardColumn::factory()->create([
         'board_id' => $board->id,
         'board_view_id' => $view->id,
@@ -31,7 +31,7 @@ function activityLogBoard(): array
         'scope' => BoardColumn::SCOPE_ITEM,
         'config' => ['options' => [
             ['id' => 'working', 'label' => 'Working on it', 'color' => '#fdab3d'],
-            ['id' => 'done', 'label' => 'Done', 'color' => '#00c875'],
+            ['id' => 'done', 'label' => 'Done', 'color' => '#60943f'],
         ]],
     ]);
 
@@ -56,7 +56,7 @@ test('the feed merges cell changes and board events newest first, with label col
 
     expect($feed['data'])->toHaveCount(2)
         ->and($feed['data'][0]['source'])->toBe('cell')
-        ->and($feed['data'][0]['new_value'])->toBe(['text' => 'Done', 'color' => '#00c875'])
+        ->and($feed['data'][0]['new_value'])->toBe(['text' => 'Done', 'color' => '#60943f'])
         ->and($feed['data'][0]['old_value'])->toBeNull()
         ->and($feed['data'][0]['can_undo'])->toBeTrue()
         ->and($feed['data'][1]['action'])->toBe(BoardActivityLog::ACTION_ITEM_CREATED)

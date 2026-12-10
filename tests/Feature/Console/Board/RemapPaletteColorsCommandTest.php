@@ -5,6 +5,7 @@ use App\Models\BoardGroup;
 use App\Models\Workspace;
 use App\Models\WorkspaceNavigationItem;
 use App\Support\ColorPalette;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
     $workspace = Workspace::factory()->create();
@@ -24,6 +25,13 @@ beforeEach(function () {
         ]],
     ]);
     $this->tag = $this->board->tags()->create(['label' => '#seo', 'color' => '#e29703', 'position' => 0]);
+
+    // Saving now snaps labels onto Tonk, so the monday color is written raw, as saved data from before.
+    DB::table('board_columns')->where('id', $this->status->id)->update(['config' => json_encode(['options' => [
+        ['id' => 'done', 'label' => 'Done', 'color' => '#60943f'],
+        ['id' => 'stuck', 'label' => 'Stuck', 'color' => '#e53e2e'],
+        ['id' => 'monday', 'label' => 'Working on it', 'color' => '#fdab3d'],
+    ]])]);
 });
 
 test('Tonk colors roll back to the original palette, other colors stay', function () {

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Concerns\BelongsToBoardView;
+use App\Support\TonkPalette;
 use Database\Factories\BoardGroupFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Collection;
@@ -41,6 +42,16 @@ class BoardGroup extends Model
 {
     /** @use HasFactory<BoardGroupFactory> */
     use BelongsToBoardView, HasFactory;
+
+    /** Group colors come from Tonk's palette too, whatever path saves them (menu, import, automation). */
+    protected static function booted(): void
+    {
+        static::saving(function (BoardGroup $group) {
+            if ($group->isDirty('accent_color') && is_string($group->accent_color)) {
+                $group->accent_color = TonkPalette::snap($group->accent_color) ?? $group->accent_color;
+            }
+        });
+    }
 
     /**
      * The board (navigation leaf) this group belongs to.

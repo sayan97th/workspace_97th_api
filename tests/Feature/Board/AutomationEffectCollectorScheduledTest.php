@@ -26,7 +26,7 @@ function collectorScheduledSetup(string $next_action = 'move_to_group'): array
     $board = WorkspaceNavigationItem::factory()->create(['workspace_id' => $workspace->id, 'type' => WorkspaceNavigationItem::TYPE_LEAF, 'parent_id' => null]);
     $view = BoardView::factory()->create(['board_id' => $board->id, 'is_primary' => true]);
     $source = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'name' => 'Review']);
-    $target = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'name' => 'Completed', 'accent_color' => '#00c875']);
+    $target = BoardGroup::factory()->create(['board_id' => $board->id, 'board_view_id' => $view->id, 'name' => 'Completed', 'accent_color' => '#60943f']);
     $item = $board->items()->create(['group_id' => $source->id, 'name' => 'Task', 'position' => 0]);
     $actions = [
         ['type' => 'wait', 'params' => ['amount' => 3, 'unit' => 'seconds', 'recheck_trigger' => true]],
@@ -62,7 +62,7 @@ test('a scheduled move lands in the response with its destination group', functi
         'action_type' => 'move_to_group',
         'target_group_id' => $setup['target']->id,
         'target_group_name' => 'Completed',
-        'target_group_color' => '#00c875',
+        'target_group_color' => '#60943f',
         'run_at' => $setup['delayed']->run_at->toIso8601String(),
     ]);
     // The board is listed so it reacts, with nothing to reload yet.

@@ -53,26 +53,26 @@ function orderedGroupNames(WorkspaceNavigationItem $board): array
 
 test('a group color can be changed and is saved', function () {
     [, $board] = createGroupMenuBoard();
-    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'accent_color' => '#579bfc']);
+    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'accent_color' => '#2783c5']);
 
     $this->actingAs(User::factory()->create(), 'api')
         ->patchJson("/api/boards/{$board->id}/groups/{$group->id}", ['accent_color' => '#e04455'])
         ->assertOk()
-        ->assertJsonPath('group.accent_color', '#e04455');
+        ->assertJsonPath('group.accent_color', '#e53e2e');
 
-    expect($group->fresh()->accent_color)->toBe('#e04455');
+    expect($group->fresh()->accent_color)->toBe('#e53e2e');
 });
 
 test('a group color must be a six digit hex value', function (string $color) {
     [, $board] = createGroupMenuBoard();
-    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'accent_color' => '#579bfc']);
+    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'accent_color' => '#2783c5']);
 
     $this->actingAs(User::factory()->create(), 'api')
         ->patchJson("/api/boards/{$board->id}/groups/{$group->id}", ['accent_color' => $color])
         ->assertUnprocessable()
         ->assertJsonValidationErrors('accent_color');
 
-    expect($group->fresh()->accent_color)->toBe('#579bfc');
+    expect($group->fresh()->accent_color)->toBe('#2783c5');
 })->with(['red', '#fff', '#12345g', 'e04455']);
 
 test('changing a color keeps the item count of the group', function () {
@@ -303,7 +303,7 @@ test('a workspace viewer cannot change any group', function () {
     [$workspace, $board] = createGroupMenuBoard();
     $viewer = User::factory()->create();
     $workspace->users()->attach($viewer->id, ['role' => 'viewer']);
-    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'name' => 'Untouched', 'accent_color' => '#579bfc']);
+    $group = BoardGroup::factory()->create(['board_id' => $board->id, 'name' => 'Untouched', 'accent_color' => '#2783c5']);
 
     $this->actingAs($viewer, 'api')->postJson("/api/boards/{$board->id}/groups", ['name' => 'Nope'])->assertForbidden();
     $this->actingAs($viewer, 'api')->patchJson("/api/boards/{$board->id}/groups/{$group->id}", ['accent_color' => '#e04455'])->assertForbidden();
@@ -312,7 +312,7 @@ test('a workspace viewer cannot change any group', function () {
     $this->actingAs($viewer, 'api')->patchJson("/api/boards/{$board->id}/groups/{$group->id}/archive")->assertForbidden();
     $this->actingAs($viewer, 'api')->deleteJson("/api/boards/{$board->id}/groups/{$group->id}")->assertForbidden();
 
-    expect($group->fresh()->accent_color)->toBe('#579bfc');
+    expect($group->fresh()->accent_color)->toBe('#2783c5');
     expect(BoardGroup::where('board_id', $board->id)->count())->toBe(1);
 });
 

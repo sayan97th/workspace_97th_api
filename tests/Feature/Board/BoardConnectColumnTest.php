@@ -30,7 +30,7 @@ beforeEach(function () {
     $this->sprints = connectTestBoard($this->workspace, 'Sprints');
 
     $this->roadmap_group = BoardGroup::factory()->create(['board_id' => $this->roadmap->id]);
-    $this->sprint_group = BoardGroup::factory()->create(['board_id' => $this->sprints->id, 'name' => 'Sprint 51', 'accent_color' => '#e2445c']);
+    $this->sprint_group = BoardGroup::factory()->create(['board_id' => $this->sprints->id, 'name' => 'Sprint 51', 'accent_color' => '#e53e2e']);
 
     $this->column = BoardColumn::factory()->create([
         'board_id' => $this->roadmap->id,
@@ -41,7 +41,7 @@ beforeEach(function () {
         'board_id' => $this->sprints->id,
         'type' => BoardColumn::TYPE_STATUS,
         'label' => 'Status',
-        'config' => ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#00c875']]],
+        'config' => ['options' => [['id' => 'done', 'label' => 'Done', 'color' => '#60943f']]],
     ]);
 
     $this->feature = connectTestItem($this->roadmap, $this->roadmap_group, 'Reports feature');
@@ -68,17 +68,17 @@ test('connect items lists the connected board with its groups, columns and searc
         ->assertJsonPath('boards.0.name', 'Sprints')
         ->assertJsonPath('boards.0.can_add_items', true)
         ->assertJsonPath('boards.0.groups.0.name', 'Sprint 51')
-        ->assertJsonPath('boards.0.groups.0.color', '#e2445c')
+        ->assertJsonPath('boards.0.groups.0.color', '#e53e2e')
         ->assertJsonPath('boards.0.columns.0.label', 'Status')
         ->assertJsonPath('boards.0.items.0.name', 'Users notified when reports are finished')
-        ->assertJsonPath('boards.0.items.0.color', '#e2445c')
+        ->assertJsonPath('boards.0.items.0.color', '#e53e2e')
         ->assertJsonPath("boards.0.items.0.texts.{$this->status->id}", 'Done');
 });
 
 test('connect items resolve tags shared from another board to their labels', function () {
     $tags = BoardColumn::factory()->create(['board_id' => $this->sprints->id, 'type' => BoardColumn::TYPE_TAGS, 'label' => 'Tags']);
-    $own_tag = $this->sprints->tags()->create(['label' => '#qa', 'color' => '#579bfc', 'position' => 0]);
-    $public_tag = $this->roadmap->tags()->create(['label' => '#seo', 'color' => '#00c875', 'position' => 0]);
+    $own_tag = $this->sprints->tags()->create(['label' => '#qa', 'color' => '#2783c5', 'position' => 0]);
+    $public_tag = $this->roadmap->tags()->create(['label' => '#seo', 'color' => '#60943f', 'position' => 0]);
     $this->task->values()->create(['column_id' => $tags->id, 'value' => [(string) $own_tag->id, (string) $public_tag->id]]);
 
     $this->actingAs($this->user, 'api')

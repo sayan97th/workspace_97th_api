@@ -7,6 +7,7 @@ use App\Models\WorkspaceNavigationItem;
 use App\Support\ColorPalette;
 use App\Support\TonkPalette;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
     $workspace = Workspace::factory()->create();
@@ -37,6 +38,16 @@ beforeEach(function () {
         'config' => ['button_label' => 'Click me', 'button_color' => '#579bfc'],
     ]);
     $this->tag = $this->board->tags()->create(['label' => '#seo', 'color' => ColorPalette::RED, 'position' => 0]);
+
+    // Saving now snaps labels onto Tonk, so the old colors these commands remap are written raw, as saved data from before.
+    DB::table('board_columns')->where('id', $this->status->id)->update(['config' => json_encode(['options' => [
+        ['id' => 'done', 'label' => 'Done', 'color' => ColorPalette::GREEN],
+        ['id' => 'prod', 'label' => 'In Prod', 'color' => ColorPalette::FOREST],
+        ['id' => 'custom', 'label' => 'Custom', 'color' => '#123456'],
+        ['id' => 'tonk', 'label' => 'Already Tonk', 'color' => TonkPalette::TEAL],
+    ]])]);
+    DB::table('board_groups')->where('id', $this->group->id)->update(['accent_color' => '#579bfc']);
+    DB::table('board_tags')->where('id', $this->tag->id)->update(['color' => ColorPalette::RED]);
 });
 
 test('known colors move onto Tonk\'s palette, custom and Tonk colors stay', function () {
