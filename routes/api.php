@@ -39,6 +39,7 @@ use App\Http\Controllers\Auth\WorkspaceInviteLinkController as AuthWorkspaceInvi
 use App\Http\Controllers\Automation\AccountAutomationController;
 use App\Http\Controllers\Board\AccountAutomationTemplateController;
 use App\Http\Controllers\Board\BoardActivityLogController;
+use App\Http\Controllers\Board\BoardItemViewController;
 use App\Http\Controllers\Board\BoardAutomationController;
 use App\Http\Controllers\Board\BoardAutomationManageController;
 use App\Http\Controllers\Board\BoardChartViewController;
@@ -559,6 +560,12 @@ Route::middleware(['auth:api', 'active', 'session.active', 'panic.mode', 'ip.all
         Route::post('activity-log/{source}/{entry}/undo', [BoardActivityLogController::class, 'undo'])
             ->whereIn('source', ['cell', 'board'])
             ->whereNumber('entry');
+
+        // The item drawer's added views ("Add view"), shared by every item of the board.
+        Route::get('item-views', [BoardItemViewController::class, 'index']);
+        Route::post('item-views', [BoardItemViewController::class, 'store']);
+        Route::patch('item-views/{item_view}', [BoardItemViewController::class, 'update'])->whereNumber('item_view');
+        Route::delete('item-views/{item_view}', [BoardItemViewController::class, 'destroy'])->whereNumber('item_view');
 
         Route::get('trash', [BoardTrashController::class, 'index']);
         Route::patch('trash/{board_item}/restore', [BoardTrashController::class, 'restore']);

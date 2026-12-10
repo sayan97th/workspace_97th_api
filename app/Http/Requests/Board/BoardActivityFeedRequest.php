@@ -41,6 +41,8 @@ class BoardActivityFeedRequest extends FormRequest
             'to' => ['sometimes', 'nullable', 'date'],
             'automation_only' => ['sometimes', 'boolean'],
             'with_facets' => ['sometimes', 'boolean'],
+            // The item drawer's Activity Log tab: one item's history only.
+            'item_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ];
     }
 
@@ -62,6 +64,7 @@ class BoardActivityFeedRequest extends FormRequest
             'from' => ! empty($validated['from']) ? Carbon::parse($validated['from']) : null,
             'to' => ! empty($validated['to']) ? Carbon::parse($validated['to']) : null,
             'automation_only' => $this->boolean('automation_only'),
+            'item_id' => ! empty($validated['item_id']) ? (int) $validated['item_id'] : null,
         ];
     }
 }

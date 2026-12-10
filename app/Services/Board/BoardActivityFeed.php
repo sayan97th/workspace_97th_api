@@ -80,8 +80,9 @@ class BoardActivityFeed
      *
      * Filters (all optional): `user_ids`, `column_ids`, `group_ids`,
      * `event_types` (keys of {@see BOARD_EVENT_TYPES} and
-     * {@see CELL_EVENT_TYPES}), `search`, `from` and `to` (dates), and
-     * `automation_only` (only what automations did).
+     * {@see CELL_EVENT_TYPES}), `search`, `from` and `to` (dates),
+     * `automation_only` (only what automations did) and `item_id` (one
+     * item's history, the item drawer's Activity Log tab).
      *
      * A filtered request scans at most `$scan_window` cell changes (see
      * {@see scanWindowEnd()}). When that window holds less than a page of
@@ -98,7 +99,10 @@ class BoardActivityFeed
         $position = $this->decodeCursor($cursor);
         $cell_query = $this->cellQuery($board, $filters, $position);
         // Only a filter over the cell changes needs a window, the board events have their own short index.
-        $window_end = $cell_query !== null && $this->isFiltered($filters) ? $this->scanWindowEnd($board, $filters, $position) : null;
+        // One item's history reads straight from the `(item_id, created_at)` index, it needs none either.
+        $window_end = $cell_query !== null && $this->itemId($filters) === null && $this->isFiltered($filters)
+            ? $this->scanWindowEnd($board, $filters, $position)
+            : null;
 
         $cell_rows = $cell_query?->tap(fn (Builder $query) => $this->applyWindow($query, 'board_item_activities', self::SOURCE_CELL, $window_end))->limit($limit + 1)->get() ?? collect();
         $board_rows = $this->boardQuery($board, $filters, $position)?->tap(fn (Builder $query) => $this->applyWindow($query, 'board_activity_logs', self::SOURCE_BOARD, $window_end))->limit($limit + 1)->get() ?? collect();
@@ -123,6 +127,16 @@ class BoardActivityFeed
             'next_cursor' => $next_cursor,
             'scanned_until' => $merged->count() > $limit ? null : $window_end['at'] ?? null,
         ];
+    }
+
+    /**
+     * The item the log is narrowed to (the item drawer's Activity Log tab), or null for the whole board.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function itemId(array $filters): ?int
+    {
+        return ! empty($filters['item_id']) ? (int) $filters['item_id'] : null;
     }
 
     /**
@@ -201,7 +215,7 @@ class BoardActivityFeed
      *
      * @return array{columns: array<int, array<string, mixed>>, groups: array<int, array<string, mixed>>, people: array<int, array<string, mixed>>}
      */
-    public function facets(WorkspaceNavigationItem $board): array
+    public function facets(WorkspaceNavigationItem $board, ?int $item_id = null): array
     {
         $columns = BoardColumn::where('board_id', $board->id)
             ->orderBy('board_view_id')
@@ -217,8 +231,13 @@ class BoardActivityFeed
             ->map(fn (BoardGroup $group) => ['id' => $group->id, 'name' => $group->name, 'color' => $group->accent_color, 'is_archived' => (bool) $group->is_archived]);
 
         // Both read the `(board_id, user_id)` indexes, so they stay quick on a long history.
-        $cell_user_ids = BoardItemActivity::where('board_id', $board->id)->whereNotNull('user_id')->distinct()->pluck('user_id');
-        $board_user_ids = BoardActivityLog::where('board_id', $board->id)->whereNotNull('user_id')->distinct()->pluck('user_id');
+        // Scoped to one item, "Person" only offers the people who changed that item.
+        $cell_user_ids = BoardItemActivity::where('board_id', $board->id)
+            ->when($item_id !== null, fn (Builder $query) => $query->where('item_id', $item_id))
+            ->whereNotNull('user_id')->distinct()->pluck('user_id');
+        $board_user_ids = BoardActivityLog::where('board_id', $board->id)
+            ->when($item_id !== null, fn (Builder $query) => $query->where('item_id', $item_id))
+            ->whereNotNull('user_id')->distinct()->pluck('user_id');
 
         $people = User::withTrashed()
             ->whereIn('id', $cell_user_ids->concat($board_user_ids)->unique()->values())
@@ -252,6 +271,10 @@ class BoardActivityFeed
         $query = BoardItemActivity::query()
             ->where('board_item_activities.board_id', $board->id)
             ->with('user');
+
+        if (($item_id = $this->itemId($filters)) !== null) {
+            $query->where('board_item_activities.item_id', $item_id);
+        }
 
         if ($cell_types !== []) {
             $query->where(function (Builder $query) use ($cell_types) {
@@ -325,6 +348,10 @@ class BoardActivityFeed
         }
 
         $query = BoardActivityLog::query()->where('board_id', $board->id)->with('user');
+
+        if (($item_id = $this->itemId($filters)) !== null) {
+            $query->where('item_id', $item_id);
+        }
 
         if ($actions !== []) {
             $query->whereIn('action', $actions);

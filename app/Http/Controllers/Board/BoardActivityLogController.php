@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Board\BoardActivityFeedRequest;
 use App\Http\Resources\BoardActivityLogResource;
 use App\Models\BoardActivityLog;
+use App\Models\BoardItem;
 use App\Models\BoardItemComment;
 use App\Models\BoardVisit;
 use App\Models\WorkspaceNavigationItem;
@@ -90,7 +91,7 @@ class BoardActivityLogController extends Controller
                 'scanned_until' => $page['scanned_until'],
                 // The filter menus' choices, only when asked for: the drawer asks once per opening,
                 // not again on every filter change or page.
-                'facets' => $request->boolean('with_facets') ? $this->feed->facets($item) : null,
+                'facets' => $request->boolean('with_facets') ? $this->feed->facets($item, $request->filters()['item_id']) : null,
             ],
         ]);
     }
@@ -201,7 +202,11 @@ class BoardActivityLogController extends Controller
     public function export(BoardActivityFeedRequest $request, WorkspaceNavigationItem $item): StreamedResponse
     {
         $filters = $request->filters();
-        $file_name = Str::slug($item->label ?: 'board').'-activity-log-'.now()->format('Y-m-d').'.csv';
+        // One item's log (the item drawer) is named after that item.
+        $scoped_item_name = $filters['item_id'] !== null
+            ? BoardItem::withTrashed()->where('board_id', $item->id)->whereKey($filters['item_id'])->value('name')
+            : null;
+        $file_name = Str::slug($scoped_item_name ?: ($item->label ?: 'board')).'-activity-log-'.now()->format('Y-m-d').'.csv';
 
         return response()->streamDownload(function () use ($item, $filters) {
             $handle = fopen('php://output', 'w');
