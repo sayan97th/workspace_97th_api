@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
  *
  * @property int $id
  * @property int $board_id
+ * @property int|null $item_id The item the entry is about, copied from `meta.item_id` (indexed, for the item drawer).
  * @property int|null $user_id
  * @property string $action
  * @property string $description
@@ -28,7 +29,7 @@ use Illuminate\Support\Carbon;
  * @property-read WorkspaceNavigationItem $board
  * @property-read User|null $user
  */
-#[Fillable(['board_id', 'user_id', 'action', 'description', 'meta', 'undone_at'])]
+#[Fillable(['board_id', 'item_id', 'user_id', 'action', 'description', 'meta', 'undone_at'])]
 class BoardActivityLog extends Model
 {
     public const UPDATED_AT = null;
@@ -114,6 +115,20 @@ class BoardActivityLog extends Model
     /**
      * @return array<string, string>
      */
+    /**
+     * Copies `meta.item_id` into the indexed `item_id` column, so every writer gets the
+     * fast per item lookup the item drawer uses without having to know about it.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (BoardActivityLog $entry) {
+            $meta_item_id = $entry->meta['item_id'] ?? null;
+            if ($entry->item_id === null && is_numeric($meta_item_id)) {
+                $entry->item_id = (int) $meta_item_id;
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [

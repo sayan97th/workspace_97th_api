@@ -53,7 +53,7 @@ class BoardActivityLogController extends Controller
         // `item_id` narrows the log to one item, what the item drawer shows under its updates.
         $entries = $item->activityLogs()
             ->with('user')
-            ->when($request->integer('item_id') > 0, fn ($query) => $query->where('meta->item_id', $request->integer('item_id')))
+            ->when($request->integer('item_id') > 0, fn ($query) => $query->where('item_id', $request->integer('item_id')))
             ->paginate($per_page);
 
         return response()->json([
