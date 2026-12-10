@@ -149,6 +149,16 @@ class BoardItemController extends Controller
             $request->query('timezone'),
         );
 
+        // `only_counts=1`: how many rows match per table, no rows. A dashboard asks this first for
+        // a searched or filtered board, then loads each table's matches page by page as it nears
+        // the screen, instead of every match of a 30,000 item board in one response.
+        if ($request->boolean('only_counts')) {
+            return response()->json([
+                'data' => [],
+                'meta' => $this->matchCounts($query),
+            ]);
+        }
+
         $page = $this->pageParams($request);
 
         if ($page === null) {
@@ -1231,6 +1241,30 @@ class BoardItemController extends Controller
         $group_ids = $request->query('group_ids');
 
         return is_array($group_ids) ? array_map('intval', $group_ids) : [];
+    }
+
+    /**
+     * Matching root rows per table for `index()`'s `only_counts`, one GROUP BY over the same
+     * filtered query: no rows, relations or row counts are loaded.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<BoardItem>|\Illuminate\Database\Eloquent\Relations\HasMany<BoardItem, WorkspaceNavigationItem>  $query
+     * @return array{total: int, group_counts: object}
+     */
+    private function matchCounts($query): array
+    {
+        $rows = (clone $query)->toBase()
+            ->reorder()
+            ->select('group_id')
+            ->selectRaw('count(*) as aggregate')
+            ->groupBy('group_id')
+            ->get();
+
+        $group_counts = [];
+        foreach ($rows as $row) {
+            $group_counts[(string) $row->group_id] = (int) $row->aggregate;
+        }
+
+        return ['total' => array_sum($group_counts), 'group_counts' => (object) $group_counts];
     }
 
     /**

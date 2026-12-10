@@ -771,6 +771,61 @@ test('the items index serves a table in pages when a limit is given', function (
         ->and($paged_ids->last())->toBe($ids->last());
 });
 
+test('the items index only_counts answers the matches per table without rows', function () {
+    [$board, $group] = createItemTestBoard();
+    $other_group = BoardGroup::factory()->create(['board_id' => $board->id]);
+    $user = User::factory()->create();
+    $board->items()->create(['group_id' => $group->id, 'name' => 'Launch plan', 'position' => 0]);
+    $parent = $board->items()->create(['group_id' => $group->id, 'name' => 'Launch review', 'position' => 1]);
+    $board->items()->create(['group_id' => $group->id, 'name' => 'Budget', 'position' => 2]);
+    $board->items()->create(['group_id' => $other_group->id, 'name' => 'Launch party', 'position' => 0]);
+    // Archived rows and subitems never count, the same as the rows the index serves.
+    $board->items()->create(['group_id' => $other_group->id, 'name' => 'Launch old', 'position' => 1, 'is_archived' => true]);
+    $board->items()->create(['group_id' => $group->id, 'parent_id' => $parent->id, 'name' => 'Launch subitem', 'position' => 0]);
+
+    $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?search=launch&only_counts=1")
+        ->assertOk()
+        ->assertJsonCount(0, 'data')
+        ->assertJsonPath('meta.total', 3)
+        ->assertJsonPath("meta.group_counts.{$group->id}", 2)
+        ->assertJsonPath("meta.group_counts.{$other_group->id}", 1);
+});
+
+test('the items index only_counts matches what the paged search serves', function () {
+    [$board, $group] = createItemTestBoard();
+    $user = User::factory()->create();
+    foreach (range(0, 4) as $position) {
+        $board->items()->create(['group_id' => $group->id, 'name' => $position % 2 === 0 ? "Match {$position}" : "Other {$position}", 'position' => $position]);
+    }
+
+    $counts = $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?search=match&only_counts=1")
+        ->json('meta.group_counts');
+    $first = $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?search=match&group_ids[]={$group->id}&limit=2");
+    $rest = $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?search=match&group_ids[]={$group->id}&limit=2&offset=2");
+
+    $first->assertJsonPath('meta.has_more', true);
+    $rest->assertJsonPath('meta.has_more', false);
+    expect($counts[(string) $group->id])->toBe(3)
+        ->and(count($first->json('data')) + count($rest->json('data')))->toBe(3);
+});
+
+test('the items index only_counts answers an empty object when nothing matches', function () {
+    [$board, $group] = createItemTestBoard();
+    $user = User::factory()->create();
+    $board->items()->create(['group_id' => $group->id, 'name' => 'Budget', 'position' => 0]);
+
+    $response = $this->actingAs($user, 'api')
+        ->getJson("/api/boards/{$board->id}/items?search=nothing-here&only_counts=1")
+        ->assertOk()
+        ->assertJsonPath('meta.total', 0);
+
+    expect($response->getContent())->toContain('"group_counts":{}');
+});
+
 test('the items index without a limit keeps returning every row and no meta', function () {
     [$board, $group] = createItemTestBoard();
     $user = User::factory()->create();

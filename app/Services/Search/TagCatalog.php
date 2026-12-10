@@ -2,6 +2,7 @@
 
 namespace App\Services\Search;
 
+use App\Models\BoardColumn;
 use App\Models\BoardItemValue;
 use App\Models\BoardTag;
 use App\Models\User;
@@ -205,12 +206,24 @@ class TagCatalog
 
         $usage = [];
 
+        // The few Tags columns of the visible boards first, then only their cells through the
+        // `column_id` index. Joining from the items instead walked every item of every visible
+        // board (about 230 ms on an account with a 30,000 item board) to find a few dozen cells.
+        // A column and its cells always share a board, so the columns carry the visibility rule.
+        $tag_column_ids = BoardColumn::query()
+            ->where('type', 'tags')
+            ->whereIn('board_id', $visible_board_ids)
+            ->pluck('id')
+            ->all();
+
+        if ($tag_column_ids === []) {
+            return $this->usage_cache[$cache_key] = [];
+        }
+
         BoardItemValue::query()
-            ->join('board_columns', 'board_columns.id', '=', 'board_item_values.column_id')
             ->join('board_items', 'board_items.id', '=', 'board_item_values.item_id')
-            ->where('board_columns.type', 'tags')
+            ->whereIn('board_item_values.column_id', $tag_column_ids)
             ->whereNull('board_items.deleted_at')
-            ->whereIn('board_items.board_id', $visible_board_ids)
             ->unless($include_archived, fn ($query) => $query->where('board_items.is_archived', false))
             ->select(['board_item_values.item_id', 'board_item_values.value', 'board_items.board_id'])
             ->toBase()
