@@ -256,6 +256,44 @@ final class TonkPalette
     }
 
     /**
+     * The color a label keeps when it is saved: a known original or monday.com color
+     * still moves to its Tonk pair ({@see fromColor()}), so imports and old defaults
+     * land on the palette, while Tonk colors and custom picks (any other hex) are kept
+     * as chosen, lowercased. Null when the value is not a `#rgb` or `#rrggbb` hex.
+     */
+    public static function snapLegacy(?string $hex): ?string
+    {
+        $normalized = self::normalizeHex($hex);
+        if ($normalized === null) {
+            return null;
+        }
+
+        return self::fromColor($normalized) ?? $normalized;
+    }
+
+    /**
+     * A list of label options with every color passed through {@see snapLegacy()}, the
+     * rule the save hooks use so a custom color picked in the app survives the save.
+     *
+     * @param  array<int|string, mixed>  $options
+     * @return array<int|string, mixed>
+     */
+    public static function snapLegacyOptionColors(array $options): array
+    {
+        foreach ($options as $index => $option) {
+            if (! is_array($option) || ! is_string($option['color'] ?? null)) {
+                continue;
+            }
+            $snapped = self::snapLegacy($option['color']);
+            if ($snapped !== null) {
+                $options[$index]['color'] = $snapped;
+            }
+        }
+
+        return $options;
+    }
+
+    /**
      * The Tonk color closest to a hex, measured in CIELAB (the CIE76 distance), so
      * the pick follows how close two colors look rather than raw RGB numbers.
      */

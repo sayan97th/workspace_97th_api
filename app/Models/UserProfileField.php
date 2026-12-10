@@ -33,12 +33,12 @@ class UserProfileField extends Model
 
     public const TYPES = [self::TYPE_TEXT, self::TYPE_NUMBER, self::TYPE_DATE, self::TYPE_DROPDOWN];
 
-    /** Dropdown choices are labels, so their colors are always Tonk's ({@see TonkPalette::snapOptionColors()}). */
+    /** Old palette colors on dropdown choices move to Tonk, custom picks stay ({@see TonkPalette::snapLegacyOptionColors()}). */
     protected static function booted(): void
     {
         static::saving(function (UserProfileField $field) {
             if ($field->isDirty('options') && is_array($field->options)) {
-                $field->options = TonkPalette::snapOptionColors($field->options);
+                $field->options = TonkPalette::snapLegacyOptionColors($field->options);
             }
         });
     }

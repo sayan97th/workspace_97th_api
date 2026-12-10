@@ -16,20 +16,20 @@ beforeEach(function () {
     ]);
 });
 
-test('Status, Label, Dropdown and Tags option colors are saved as Tonk colors, whatever path saves them', function () {
+test('Status, Label, Dropdown and Tags options move old palette colors to Tonk and keep custom colors, whatever path saves them', function () {
     foreach (BoardColumn::LABEL_OPTION_TYPES as $type) {
         $column = BoardColumn::factory()->create([
             'board_id' => $this->board->id,
             'type' => $type,
             'config' => ['options' => [
                 ['id' => 'done', 'label' => 'Done', 'color' => '#00c875'],
-                ['id' => 'custom', 'label' => 'Custom', 'color' => '#0ba5ec'],
+                ['id' => 'custom', 'label' => 'Custom', 'color' => '#0BA5EC'],
                 ['id' => 'tonk', 'label' => 'Tonk', 'color' => TonkPalette::PLUM],
             ]],
         ]);
 
         expect(collect($column->fresh()->config['options'])->pluck('color')->all())
-            ->toBe([TonkPalette::GREEN, TonkPalette::BLUE, TonkPalette::PLUM]);
+            ->toBe([TonkPalette::GREEN, '#0ba5ec', TonkPalette::PLUM]);
     }
 });
 
@@ -93,8 +93,29 @@ test('tags, groups and profile field choices are saved as Tonk colors', function
         ->and($field->fresh()->options[0]['color'])->toBe(TonkPalette::LAVENDER);
 });
 
-test('the tags API stores the Tonk color for an off palette pick', function () {
+test('custom colors on tags, groups and profile field choices are kept', function () {
     $tag = $this->board->tags()->create(['label' => '#ads', 'color' => '#dc7906', 'position' => 0]);
+    $group = BoardGroup::factory()->create(['board_id' => $this->board->id, 'accent_color' => '#3D5AFE']);
+    $field = UserProfileField::create([
+        'name' => 'Office',
+        'type' => UserProfileField::TYPE_DROPDOWN,
+        'options' => [['id' => 'a', 'label' => 'Remote', 'color' => '#14b8a6']],
+        'position' => 0,
+    ]);
 
-    expect($tag->fresh()->color)->toBe(TonkPalette::ORANGE);
+    expect($tag->fresh()->color)->toBe('#dc7906')
+        ->and($group->fresh()->accent_color)->toBe('#3d5afe')
+        ->and($field->fresh()->options[0]['color'])->toBe('#14b8a6');
+});
+
+test('a custom label color edited in Edit Labels survives the save', function () {
+    $column = BoardColumn::factory()->create([
+        'board_id' => $this->board->id,
+        'type' => BoardColumn::TYPE_STATUS,
+        'config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => TonkPalette::RED]]],
+    ]);
+
+    $column->update(['config' => ['options' => [['id' => 'a', 'label' => 'A', 'color' => '#ff6f61']]]]);
+
+    expect($column->fresh()->config['options'][0]['color'])->toBe('#ff6f61');
 });

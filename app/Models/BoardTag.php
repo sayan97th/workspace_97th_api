@@ -32,12 +32,12 @@ class BoardTag extends Model
     /** @use HasFactory<BoardTagFactory> */
     use HasFactory;
 
-    /** Tags are labels too, so their color is always one of Tonk's ({@see TonkPalette::snap()}). */
+    /** Old palette colors on tags move to Tonk, custom picks stay ({@see TonkPalette::snapLegacy()}). */
     protected static function booted(): void
     {
         static::saving(function (BoardTag $tag) {
             if ($tag->isDirty('color')) {
-                $tag->color = TonkPalette::snap($tag->color) ?? TonkPalette::SLATE;
+                $tag->color = TonkPalette::snapLegacy($tag->color) ?? TonkPalette::SLATE;
             }
         });
     }

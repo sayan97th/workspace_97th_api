@@ -364,10 +364,10 @@ class BoardColumn extends Model
     public const LABEL_OPTION_TYPES = [self::TYPE_STATUS, self::TYPE_LABEL, self::TYPE_DROPDOWN, self::TYPE_TAGS];
 
     /**
-     * Every label on the site uses Tonk's palette, like monday.com's fixed label
-     * colors: whatever path saves a column with options (the column menu, Edit
-     * Labels, imports, automations), its option colors are snapped onto
-     * {@see TonkPalette} first. Any type is covered, not only
+     * Labels default to Tonk's palette and may also carry a custom color picked in
+     * the app: whatever path saves a column with options (the column menu, Edit
+     * Labels, imports, automations), old palette and monday.com option colors move
+     * to their {@see TonkPalette} pair first, custom hex colors are kept. Any type is covered, not only
      * {@see LABEL_OPTION_TYPES}, because a column changed to People or Text keeps
      * its options and shows them again when it is changed back.
      */
@@ -381,7 +381,7 @@ class BoardColumn extends Model
             if (! is_array($config) || ! is_array($config['options'] ?? null)) {
                 return;
             }
-            $config['options'] = TonkPalette::snapOptionColors($config['options']);
+            $config['options'] = TonkPalette::snapLegacyOptionColors($config['options']);
             $column->config = $config;
         });
     }

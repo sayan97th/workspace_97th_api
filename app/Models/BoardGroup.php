@@ -43,12 +43,12 @@ class BoardGroup extends Model
     /** @use HasFactory<BoardGroupFactory> */
     use BelongsToBoardView, HasFactory;
 
-    /** Group colors come from Tonk's palette too, whatever path saves them (menu, import, automation). */
+    /** Old palette group colors move to Tonk whatever path saves them, custom picks stay ({@see TonkPalette::snapLegacy()}). */
     protected static function booted(): void
     {
         static::saving(function (BoardGroup $group) {
             if ($group->isDirty('accent_color') && is_string($group->accent_color)) {
-                $group->accent_color = TonkPalette::snap($group->accent_color) ?? $group->accent_color;
+                $group->accent_color = TonkPalette::snapLegacy($group->accent_color) ?? $group->accent_color;
             }
         });
     }

@@ -86,3 +86,20 @@ test('snapOptionColors moves option colors and leaves options without a color al
         ['id' => 'b', 'label' => 'No color'],
     ]);
 });
+
+test('snapLegacy moves old palette colors to Tonk and keeps custom colors', function () {
+    expect(TonkPalette::snapLegacy('#00C875'))->toBe(TonkPalette::GREEN)
+        ->and(TonkPalette::snapLegacy(TonkPalette::PLUM))->toBe(TonkPalette::PLUM)
+        ->and(TonkPalette::snapLegacy('#ABC'))->toBe('#aabbcc')
+        ->and(TonkPalette::snapLegacy('#FF6F61'))->toBe('#ff6f61')
+        ->and(TonkPalette::snapLegacy('red'))->toBeNull()
+        ->and(TonkPalette::snapLegacyOptionColors([
+            ['id' => 'a', 'color' => '#e2445c'],
+            ['id' => 'b', 'color' => '#123456'],
+            ['id' => 'c'],
+        ]))->toBe([
+            ['id' => 'a', 'color' => TonkPalette::RED],
+            ['id' => 'b', 'color' => '#123456'],
+            ['id' => 'c'],
+        ]);
+});
