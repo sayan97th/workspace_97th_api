@@ -23,6 +23,7 @@ use App\Services\Board\BoardItemActivityService;
 use App\Services\Board\CommentThreadActionsService;
 use App\Services\Board\ScheduledCommentService;
 use App\Services\Feed\FeedService;
+use App\Services\Feed\FeedUnreadCounter;
 use App\Services\Notification\NotificationService;
 use App\Support\BoardEditGate;
 use App\Support\BoardMembers;
@@ -78,6 +79,7 @@ class FeedUpdateController extends Controller
         private readonly BoardItemActivityService $activity_service,
         private readonly BoardAutomationService $automation_service,
         private readonly CommentThreadActionsService $thread_actions,
+        private readonly FeedUnreadCounter $unread_counter,
     ) {}
 
     /**
@@ -209,7 +211,7 @@ class FeedUpdateController extends Controller
         $hidden_ids = $this->hiddenBoardIds($user);
         $combined = array_diff_key($combined, array_flip($hidden_ids));
 
-        $unread_by_board = $this->unreadCountsByBoard($user);
+        $unread_by_board = $this->unread_counter->countByBoard($user);
 
         $boards = WorkspaceNavigationItem::whereIn('id', array_keys($combined))->get(['id', 'label'])->keyBy('id');
 
@@ -271,7 +273,7 @@ class FeedUpdateController extends Controller
      */
     public function unreadCount(Request $request): JsonResponse
     {
-        return response()->json(['data' => ['unread_count' => $this->countUnread($request->user())]]);
+        return response()->json(['data' => ['unread_count' => $this->unread_counter->count($request->user())]]);
     }
 
     /**
@@ -344,7 +346,12 @@ class FeedUpdateController extends Controller
                 });
         }
 
-        return response()->json(['data' => ['marked_count' => $marked, 'unread_count' => $this->countUnread($user)]]);
+        $unread_count = $this->unread_counter->count($user);
+        if ($marked > 0) {
+            $this->unread_counter->broadcastCount($user->id, $unread_count);
+        }
+
+        return response()->json(['data' => ['marked_count' => $marked, 'unread_count' => $unread_count]]);
     }
 
     /**
@@ -379,6 +386,7 @@ class FeedUpdateController extends Controller
                 ->where('user_id', $user_id)
                 ->whereIn('comment_id', $thread_ids->intersect(collect($request->input('comment_ids'))->map(fn ($value) => (int) $value))->values())
                 ->delete();
+            $this->unread_counter->broadcastTo([$user_id]);
 
             return response()->json(['data' => $this->cardResource($comment)]);
         }
@@ -392,6 +400,7 @@ class FeedUpdateController extends Controller
                 ->whereIn('comment_id', $comment->replies()->select('id'))
                 ->delete();
         }
+        $this->unread_counter->broadcastTo([$user_id]);
 
         return response()->json(['data' => $this->cardResource($comment)]);
     }
@@ -549,6 +558,7 @@ class FeedUpdateController extends Controller
         abort_unless($request->user()->workspaces()->where('workspaces.id', $board->workspace_id)->exists(), 403);
 
         $request->user()->feedHiddenBoards()->firstOrCreate(['board_id' => $board->id]);
+        $this->unread_counter->broadcastTo([$request->user()]);
 
         return response()->json(['data' => ['id' => (string) $board->id, 'name' => $board->label]], 201);
     }
@@ -561,6 +571,7 @@ class FeedUpdateController extends Controller
     public function showBoard(Request $request, int $board_id): JsonResponse
     {
         $request->user()->feedHiddenBoards()->where('board_id', $board_id)->delete();
+        $this->unread_counter->broadcastTo([$request->user()]);
 
         return response()->json(['data' => ['id' => (string) $board_id]]);
     }
@@ -606,6 +617,7 @@ class FeedUpdateController extends Controller
         abort_if($comment->user_id !== $request->user()->id, 403);
 
         $comment->delete();
+        $this->unread_counter->broadcastForComment($comment);
 
         return response()->json(['data' => ['id' => $id]]);
     }
@@ -624,6 +636,7 @@ class FeedUpdateController extends Controller
         abort_if($comment->parent_id !== null && $comment->parent === null, 409, 'The update this reply belongs to was deleted.');
 
         $comment->restore();
+        $this->unread_counter->broadcastForComment($comment);
 
         return response()->json(['data' => $this->cardResource($comment)]);
     }
@@ -742,6 +755,10 @@ class FeedUpdateController extends Controller
 
             return $newly_seen;
         });
+
+        if ($closed_comment_ids->isNotEmpty()) {
+            $this->unread_counter->broadcastTo([$user_id]);
+        }
 
         return response()->json([
             'data' => $this->cardResource($comment),
@@ -1174,77 +1191,6 @@ class FeedUpdateController extends Controller
         }
 
         return $query;
-    }
-
-    /**
-     * How many updates the viewer has not seen and that concern them (they
-     * were mentioned, or it replies to their own update), over the same reach
-     * as the "all" tab. Own posts are never unread.
-     */
-    private function countUnread(User $user): int
-    {
-        $workspace_ids = $user->workspaces()->pluck('workspaces.id');
-        $count = 0;
-
-        foreach ([BoardItemComment::class, BoardComment::class] as $model_class) {
-            $count += $this->concernedUnreadQuery($model_class, $user, $workspace_ids)->count();
-        }
-
-        return $count;
-    }
-
-    /**
-     * {@see countUnread()} split by board, keyed by board id, for the
-     * sidebar's per-board unread badges.
-     *
-     * @return array<int, int>
-     */
-    private function unreadCountsByBoard(User $user): array
-    {
-        $workspace_ids = $user->workspaces()->pluck('workspaces.id');
-        $counts = [];
-
-        $item_counts = $this->concernedUnreadQuery(BoardItemComment::class, $user, $workspace_ids)
-            ->join('board_items', 'board_item_comments.item_id', '=', 'board_items.id')
-            ->selectRaw('board_items.board_id as feed_board_id, count(*) as feed_count')
-            ->groupBy('feed_board_id')
-            ->pluck('feed_count', 'feed_board_id');
-
-        $board_counts = $this->concernedUnreadQuery(BoardComment::class, $user, $workspace_ids)
-            ->selectRaw('board_id as feed_board_id, count(*) as feed_count')
-            ->groupBy('feed_board_id')
-            ->pluck('feed_count', 'feed_board_id');
-
-        foreach ([$item_counts->all(), $board_counts->all()] as $rows) {
-            foreach ($rows as $board_id => $count) {
-                $counts[$board_id] = ($counts[$board_id] ?? 0) + (int) $count;
-            }
-        }
-
-        return $counts;
-    }
-
-    /**
-     * @param  class-string<BoardItemComment>|class-string<BoardComment>  $model_class
-     * @param  Collection<int, int>  $workspace_ids
-     * @return Builder<BoardItemComment>|Builder<BoardComment>
-     */
-    private function concernedUnreadQuery(string $model_class, User $user, Collection $workspace_ids): Builder
-    {
-        $is_item = $model_class === BoardItemComment::class;
-        $table = (new $model_class)->getTable();
-
-        return $model_class::query()
-            ->visibleNow()
-            ->where("{$table}.user_id", '!=', $user->id)
-            ->where(function (Builder $q) use ($user) {
-                $q->whereHas('mentions', fn (Builder $mq) => $mq->where('user_id', $user->id))
-                    ->orWhereHas('parent', fn (Builder $pq) => $pq->where('user_id', $user->id));
-            })
-            ->whereHas($is_item ? 'item.board' : 'board', fn (Builder $q) => $q
-                ->whereIn('workspace_id', $workspace_ids)
-                ->whereNotIn('id', $this->hiddenBoardIds($user)))
-            ->whereDoesntHave('views', fn (Builder $q) => $q->where('user_id', $user->id));
     }
 
     /**

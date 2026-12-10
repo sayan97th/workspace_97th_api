@@ -19,6 +19,7 @@ use App\Services\Board\CommentAttachmentService;
 use App\Services\Board\CommentThreadActionsService;
 use App\Services\Board\ScheduledCommentService;
 use App\Services\Feed\FeedService;
+use App\Services\Feed\FeedUnreadCounter;
 use App\Services\Notification\NotificationService;
 use App\Support\BoardEditGate;
 use App\Support\BoardMembers;
@@ -40,6 +41,7 @@ class BoardCommentController extends Controller
         private readonly CommentThreadActionsService $comment_actions,
         private readonly ScheduledCommentService $scheduled_comments,
         private readonly CommentAttachmentService $comment_attachments,
+        private readonly FeedUnreadCounter $unread_counter,
     ) {}
 
     /**
@@ -296,6 +298,7 @@ class BoardCommentController extends Controller
         abort_if($comment->user_id !== $request->user()?->id, 403);
 
         $comment->delete();
+        $this->unread_counter->broadcastForComment($comment);
 
         return response()->json([
             'message' => 'Update deleted successfully.',
@@ -317,6 +320,7 @@ class BoardCommentController extends Controller
         abort_if($comment->parent_id !== null && $comment->parent === null, 409, 'The update this reply belongs to was deleted.');
 
         $comment->restore();
+        $this->unread_counter->broadcastForComment($comment);
 
         return response()->json([
             'message' => 'Update restored successfully.',
@@ -391,6 +395,7 @@ class BoardCommentController extends Controller
 
         $view = $comment->views()->where('user_id', $user_id)->first();
         $view ? $view->delete() : $comment->views()->create(['user_id' => $user_id]);
+        $this->unread_counter->broadcastTo([$user_id]);
 
         return response()->json([
             'comment' => new BoardCommentResource($comment->fresh($this->eagerLoads())),
